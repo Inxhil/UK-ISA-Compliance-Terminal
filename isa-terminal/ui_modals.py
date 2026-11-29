@@ -123,6 +123,7 @@ class StressScreen(ModalScreen[None]):
             t.display = False
             return
         t.display = True
+        t.styles.height = min(14, len(res.holdings) + 2)            # fit the rows (a bare `auto` left a block of dead space below them)
         adv = self.level == "advanced"
         pc = lambda x: Text(f"{x * 100:+.1f}%", style=UP if x > 0.0005 else DOWN if x < -0.0005 else DIM)
         t.add_columns("Holding", "Value £", *(["β", "Mkt", "Sector", "FX"] if adv else []), "Change", "Δ £", "Weight after", *(["vs target"] if adv else []))
