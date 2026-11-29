@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from conftest import EXAMPLE_CONFIG
 from engine.isa_engine import (LONDON, AccountSpec, GIAPosition, LedgerEntry, LedgerError, TAX_YEAR_RULES,
                                allowance_pace, compute_isa_status, countdown_to_deadline, D, parse_ledger_csv,
                                plan_bed_and_isa, plan_rebalance, rules_for, tax_year, tax_year_for,
@@ -223,7 +224,7 @@ def test_previous_tax_year_status():
 class TestSampleCsv:
     def test_parse_and_headline_numbers(self):
         from engine.config import load_config
-        cfg = load_config(ROOT / "config.yaml")
+        cfg = load_config(EXAMPLE_CONFIG)
         accounts = {a.id: AccountSpec(a.id, a.kind, a.flexible, a.broker) for a in cfg.accounts.values()}
         s = compute_isa_status(parse_ledger_csv(cfg.contributions_csv), accounts, as_of=date(2026, 11, 18))
         # 3000 HL + 7x1000 + 800 replacement T212 + 2000 VG + 8x250 LISA = 14,800 gross;
@@ -237,7 +238,7 @@ class TestSampleCsv:
 
     def test_transfer_in_is_ignored_in_its_own_tax_year_too(self):
         from engine.config import load_config
-        cfg = load_config(ROOT / "config.yaml")
+        cfg = load_config(EXAMPLE_CONFIG)
         accounts = {a.id: AccountSpec(a.id, a.kind, a.flexible, a.broker) for a in cfg.accounts.values()}
         s = compute_isa_status(parse_ledger_csv(cfg.contributions_csv), accounts, as_of=date(2026, 4, 5))
         assert s.tax_year.label == "2025/26" and s.ignored_transfers == 12000

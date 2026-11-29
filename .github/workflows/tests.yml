@@ -1,0 +1,33 @@
+# Offline test suite on every push / pull request (no network, no API keys, no personal files needed).
+# GitHub only reads workflows from the REPOSITORY ROOT. This file assumes the project lives in the `isa-terminal/` subfolder;
+# if the project IS the repo root, delete the `defaults:` block and the `cache-dependency-path` prefix.
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    defaults:
+      run:
+        working-directory: isa-terminal
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: isa-terminal/requirements.txt
+      - name: Install
+        run: pip install -r requirements.txt
+      - name: Offline tests
+        run: python -m pytest -q
+      - name: Doctor on the shipped examples (must not report a failure)
+        run: python terminal.py --doctor --config config.example.yaml

@@ -1,0 +1,33 @@
+# --- Secrets & your personal files: NEVER commit these ---------------------------------------------
+.env
+.env.*
+!.env.example
+config.yaml
+**/data/holdings.csv
+**/data/contributions.csv
+**/data/trades.csv
+**/data/journal.csv
+# the shipped, fictional examples ARE tracked (they are what a fresh clone runs on)
+!config.example.yaml
+!**/data/*.example.csv
+
+# --- Generated -------------------------------------------------------------------------------------
+.cache/
+**/reports/*
+!**/reports/.gitkeep
+*.bak
+*.csv.bak
+*.tmp
+*.corrupt-*
+
+# --- Python ------------------------------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+*.egg-info/
+build/
+dist/
+.venv/
+venv/

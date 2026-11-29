@@ -390,14 +390,14 @@ def test_timeframe_pills_and_t_key(project):
     async def sc(app, pilot):
         await to_pane(pilot, "3", 1.0)
         assert app._ts_range == "1Y" and app.query_one("#tf-1Y", Button).has_class("on")
-        for k in ("1M", "6M", "5Y", "1Y"):
+        for k in ("1W", "1M", "6M", "5Y", "1Y"):
             await pilot.click(f"#tf-{k}"); await pilot.pause(0.6)
             assert app._ts_range == k and app.query_one(f"#tf-{k}", Button).has_class("on")
             assert sum(app.query_one(f"#tf-{x}", Button).has_class("on") for x in terminal.RANGES) == 1
         await pilot.press("t"); await pilot.pause(0.4)
         assert app._ts_range == "5Y"                                  # 1Y -> 5Y
         await pilot.press("t"); await pilot.pause(0.4)
-        assert app._ts_range == "1M"                                  # wraps
+        assert app._ts_range == "1W"                                  # wraps
     run(project, sc)
 
 

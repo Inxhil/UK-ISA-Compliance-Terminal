@@ -33,12 +33,16 @@ from typing import Any, Callable, Mapping, Sequence
 import pandas as pd
 
 from engine import news as newsmod
+from engine.breaker import BreakerBoard, GuardedProvider, ProviderBreaker, is_rate_limited
 from engine.cache import DiskCache
 from engine.models import DataUnavailable, RawQuote
 from engine.ratelimit import CreditBudget
 
 UA = "Mozilla/5.0 (compatible; isa-command-centre/0.2; personal-use)"
 HttpGet = Callable[[str, Mapping[str, Any] | None, Mapping[str, str] | None, float], tuple[int, Any]]
+
+
+_PLAN_NOTE = re.compile(r"\bplan\b|not available|does not serve|not supported|no mapping|disabled", re.I)
 
 
 class PlanLimit(DataUnavailable):
@@ -149,6 +153,27 @@ def parse_td_quote(d: Any) -> RawQuote | None:
     return RawQuote(last, prev, asof, None if is_fx else (d.get("currency") or None), "TD", "CURRENCY" if is_fx else None)
 
 
+def parse_td_series_batch(j: Any, symbols: Sequence[str]) -> tuple[dict[str, pd.DataFrame], dict[str, str]]:
+    """Multi-symbol ``/time_series`` (a body keyed by symbol, each ``{meta, status, values}``) -> ``(frames, errors)`` per symbol.
+
+    One symbol failing (unknown ticker, plan restriction) must not discard the others, so errors are returned, not raised.
+    """
+    frames: dict[str, pd.DataFrame] = {}
+    errs: dict[str, str] = {}
+    for sym in symbols:
+        e = j.get(sym) if isinstance(j, Mapping) else None
+        if not isinstance(e, Mapping):
+            errs[sym] = "missing from the response"
+        elif e.get("status") == "error" or "values" not in e:
+            errs[sym] = f"{e.get('code', '?')}: {str(e.get('message', 'no data'))[:80]}"
+        else:
+            try:
+                frames[sym] = parse_td_series(e)
+            except DataUnavailable as exc:
+                errs[sym] = str(exc)
+    return frames, errs
+
+
 def parse_td_batch(j: Any, requested: Mapping[str, str]) -> tuple[dict[str, RawQuote], dict[str, tuple[int, str]]]:
     """Twelve Data ``/quote`` body for 1..N symbols -> ``({ticker: RawQuote}, {ticker: (code, message)})``.
 
@@ -196,7 +221,7 @@ def parse_td_series(j: Any) -> pd.DataFrame:
     df.index = pd.to_datetime(df["datetime"]).dt.normalize()
     out = pd.DataFrame(index=df.index)
     for src, dst in (("open", "Open"), ("high", "High"), ("low", "Low"), ("close", "Close"), ("volume", "Volume")):
-        out[dst] = pd.to_numeric(df[src], errors="coerce") if src in df.columns else 0.0
+        out[dst] = pd.to_numeric(df[src], errors="coerce") if src in df.columns else float("nan")
     out = out.dropna(subset=["Close"]).sort_index()
     out = out[~out.index.duplicated(keep="last")]
     meta = j.get("meta", {}) if isinstance(j, Mapping) else {}
@@ -288,13 +313,22 @@ def parse_stooq_csv(text: str) -> pd.DataFrame:
 # =============================================================================================
 # Clients
 # =============================================================================================
+_PERIOD_BARS = {"5d": 8, "1mo": 35, "3mo": 75, "6mo": 140, "1y": 275, "2y": 520, "5y": 1300}
+
+
+def period_to_outputsize(period: str) -> int:
+    """yfinance-style period -> number of daily bars to request (Twelve Data wants a count, not a period)."""
+    return _PERIOD_BARS.get(str(period).lower(), 1300)
+
+
 class TwelveDataClient:
     name = "TD"
     BASE = "https://api.twelvedata.com"
 
     def __init__(self, key: str, budget: CreditBudget, http: HttpGet = default_http, cache: DiskCache | None = None,
-                 clock: Callable[[], float] = time.time):
+                 clock: Callable[[], float] = time.time, breaker: ProviderBreaker | None = None):
         self._key, self.budget, self.http, self.cache, self._clock = key, budget, http, cache, clock
+        self.breaker = breaker or ProviderBreaker("TD", clock=clock)
         self._disabled = False
         self._lse_blocked_until = 0.0
         self._lse_ok_until = 0.0
@@ -346,23 +380,29 @@ class TwelveDataClient:
     def _call(self, path: str, params: Mapping[str, Any], cost: int) -> Any:
         if self._disabled:
             raise DataUnavailable("Twelve Data disabled (key rejected)")
+        if not self.breaker.allow():                              # cooling down after a 429 / repeated errors: fail fast, no loop
+            raise DataUnavailable(f"Twelve Data cooling down ({self.breaker.seconds_left():.0f}s left)")
         if not self.budget.try_acquire(cost):
             raise DataUnavailable("Twelve Data credit budget spent (8/min free tier)")
         try:
             _, j = self.http(f"{self.BASE}/{path}", params, self._headers(), 20.0)
         except Exception as exc:                                  # noqa: BLE001 - never leak URL/headers in the message
             self.budget.refund(cost)
+            self.breaker.record_failure()
             raise DataUnavailable(f"Twelve Data network error: {type(exc).__name__}") from None
         err = td_error(j)
-        if err and not (path == "quote" and cost > 1):             # batch errors are reported per symbol
+        batch = path in ("quote", "time_series") and cost > 1
+        if err and (not batch or err[0] in (401, 403, 429)):      # batch errors are reported per symbol, except auth / rate limits
             code, msg = err
             if code == 429:
                 self.budget.penalise()
+                self.breaker.trip_rate_limit()
                 raise DataUnavailable("Twelve Data rate limit reached")
             if code in (401, 400) and "api" in msg.lower() and "key" in msg.lower():
                 self._disabled = True
                 raise DataUnavailable("Twelve Data key rejected")
             raise (PlanLimit if is_plan_error(code, msg) else DataUnavailable)(f"Twelve Data {code}: {msg[:90]}")
+        self.breaker.record_success()
         return j
 
     def quotes(self, tickers: Sequence[str]) -> tuple[dict[str, RawQuote], dict[str, str]]:
@@ -409,13 +449,40 @@ class TwelveDataClient:
                 self._block_lse()
             raise
 
+    def history_many(self, tickers: Sequence[str], outputsize: int = 1300) -> tuple[dict[str, pd.DataFrame], dict[str, str]]:
+        """ONE request for many symbols (same credit cost per symbol, far fewer round trips and no retry loops).
+
+        Only as many symbols as the credit budget allows right now are sent, in the order given (held positions first); the
+        rest are simply not fetched this time. Returns ``(frames, errors)`` keyed by ticker.
+        """
+        if not self.breaker.allow():                              # say WHY nothing came back (a spent budget would look like "no data")
+            raise DataUnavailable(f"Twelve Data cooling down ({self.breaker.seconds_left():.0f}s left)")
+        sym_map: dict[str, str] = {}
+        for t in tickers:
+            sym = to_twelvedata_symbol(t)
+            if sym and self.supports(t) and not is_non_security(t):
+                sym_map.setdefault(sym, t)
+        syms = list(sym_map)[: max(0, self.budget.available())]
+        if not syms:
+            return {}, {}
+        if len(syms) == 1:                                        # a single-symbol body is not keyed by symbol
+            t = sym_map[syms[0]]
+            try:
+                return {t: self.history(t, outputsize)}, {}
+            except DataUnavailable as exc:
+                return {}, {t: str(exc)[:80]}
+        j = self._call("time_series", {"symbol": ",".join(syms), "interval": "1day", "outputsize": outputsize}, cost=len(syms))
+        frames, errs = parse_td_series_batch(j, syms)
+        return {sym_map[k]: v for k, v in frames.items()}, {sym_map[k]: m for k, m in errs.items()}
+
 
 class FinnhubClient:
     name = "FH"
     BASE = "https://finnhub.io/api/v1"
 
-    def __init__(self, key: str, budget: CreditBudget | None = None, http: HttpGet = default_http):
+    def __init__(self, key: str, budget: CreditBudget | None = None, http: HttpGet = default_http, breaker: ProviderBreaker | None = None):
         self._key, self.http = key, http
+        self.breaker = breaker or ProviderBreaker("FH")
         self.budget = budget or CreditBudget(50)
         self._disabled = False
         self._denied: set[str] = set()
@@ -426,23 +493,30 @@ class FinnhubClient:
     def _get(self, path: str, **params: Any) -> Any:
         if self._disabled:
             raise DataUnavailable("Finnhub disabled (key rejected)")
+        if not self.breaker.allow():
+            raise DataUnavailable(f"Finnhub cooling down ({self.breaker.seconds_left():.0f}s left)")
         if not self.budget.try_acquire(1):
             raise DataUnavailable("Finnhub call budget spent")
         try:
             status, j = self.http(f"{self.BASE}/{path}", params, {"X-Finnhub-Token": self._key, "User-Agent": UA}, 15.0)
         except Exception as exc:                                  # noqa: BLE001
             self.budget.refund(1)
+            self.breaker.record_failure()
             raise DataUnavailable(f"Finnhub network error: {type(exc).__name__}") from None
         if status == 429:
             self.budget.penalise(30.0)
+            self.breaker.trip_rate_limit()
             raise DataUnavailable("Finnhub rate limit reached")
         if status == 401:
             self._disabled = True
             raise DataUnavailable("Finnhub key rejected")
         if status == 403:
             raise PlanLimit("Finnhub: not available on the free plan")
+        if status >= 500:
+            self.breaker.record_failure()
         if status >= 400:
             raise DataUnavailable(f"Finnhub HTTP {status}")
+        self.breaker.record_success()
         return j
 
     def _symbol(self, ticker: str) -> str:
@@ -533,6 +607,8 @@ class ProviderChain:
         self.td, self.fh, self.yf, self.stooq = td, fh, yf, stooq
         self.used: set[str] = set()
         self.log: list[str] = []
+        self.fallbacks: list[str] = []            # genuine failures (not plan restrictions) that another source then covered
+        self.breakers: BreakerBoard | None = None
         self._lock = threading.RLock()
 
     # -- bookkeeping --------------------------------------------------------------------------
@@ -543,6 +619,12 @@ class ProviderChain:
     def _note(self, msg: str) -> None:
         with self._lock:
             self.log = (self.log + [msg[:140]])[-8:]
+            if not _PLAN_NOTE.search(msg):             # "not on this plan" is routing, not a failure
+                self.fallbacks = (self.fallbacks + [msg[:140]])[-20:]
+
+    def reset_cycle(self) -> None:
+        with self._lock:
+            self.fallbacks = []
 
     @staticmethod
     def _tag(q: RawQuote, name: str) -> RawQuote:
@@ -602,10 +684,26 @@ class ProviderChain:
         raise DataUnavailable(f"{ticker}: no currency metadata from any provider")
 
     # -- history -------------------------------------------------------------------------------------
+    def prefetch_history(self, tickers: Sequence[str], outputsize: int = 1300) -> dict[str, pd.DataFrame]:
+        """Batched Twelve Data history for the tickers it serves (empty without a usable Twelve Data client)."""
+        if not (self.td and tickers):
+            return {}
+        try:
+            frames, errs = self.td.history_many(tickers, outputsize)
+        except DataUnavailable as exc:
+            self._note(f"TD history batch: {exc}")
+            return {}
+        for t, m in errs.items():
+            self._note(f"TD history {t}: {m}")
+        if frames:
+            self._use("TD")
+        return frames
+
+    # -- history -------------------------------------------------------------------------------------
     def history(self, ticker: str, period: str = "5y") -> pd.DataFrame:
         if self.td and self.td.supports(ticker) and not is_non_security(ticker):
             try:
-                df = self.td.history(ticker)
+                df = self.td.history(ticker, period_to_outputsize(period))
                 self._use("TD")
                 return df
             except DataUnavailable as exc:
@@ -714,20 +812,26 @@ class ProviderChain:
 
 
 def build_chain(cache_dir, *, td_key: str | None, finnhub_key: str | None, http: HttpGet = default_http,
-                with_yfinance: bool = True, with_stooq: bool = True, yf_factory: Callable[[], Any] | None = None) -> ProviderChain:
+                with_yfinance: bool = True, with_stooq: bool = True, yf_factory: Callable[[], Any] | None = None,
+                breakers: BreakerBoard | None = None) -> ProviderChain:
     """Assemble the chain from whatever credentials exist. No keys => yfinance only (v0.1 behaviour)."""
     from pathlib import Path
     cache_dir = Path(cache_dir)
     cache = DiskCache(cache_dir)
-    td = TwelveDataClient(td_key, CreditBudget(8, daily=780, reserve=1, path=cache_dir / "td_budget.json"), http, cache) if td_key else None
-    fh = FinnhubClient(finnhub_key, CreditBudget(50, path=cache_dir / "fh_budget.json"), http) if finnhub_key else None
+    board = breakers or BreakerBoard(cache_dir / "breakers.json")
+    td = TwelveDataClient(td_key, CreditBudget(8, daily=780, reserve=1, path=cache_dir / "td_budget.json"), http, cache,
+                          breaker=board.get("TD")) if td_key else None
+    fh = FinnhubClient(finnhub_key, CreditBudget(50, path=cache_dir / "fh_budget.json"), http, breaker=board.get("FH")) if finnhub_key else None
     yf = None
     if with_yfinance:
         try:
             yf = (yf_factory or _default_yf)(cache_dir)
+            yf = GuardedProvider(yf, board.get("YF"), DataUnavailable)
         except ImportError:                                       # yfinance not installed: the keyed providers still work
             yf = None
-    return ProviderChain(td=td, fh=fh, yf=yf, stooq=StooqClient(http) if with_stooq else None)
+    chain = ProviderChain(td=td, fh=fh, yf=yf, stooq=StooqClient(http) if with_stooq else None)
+    chain.breakers = board
+    return chain
 
 
 def _default_yf(cache_dir):

@@ -1,0 +1,61 @@
+# Changelog
+
+All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/); versions follow `0.MINOR.PATCH` until v1.0.
+*Quantitative modelling and personal handbook tool only. Not FCA-regulated financial advice.*
+
+## [0.3.0] — 2026-11
+
+### Upgrading from v0.2 (read this first — your personal files change status)
+`config.yaml` and `data/*.csv` used to be committed sample files; in v0.3 they are **personal and git-ignored**, and the fictional versions live
+in `config.example.yaml` / `data/*.example.csv`. Merging the v0.3 commit deletes the tracked copies from your working tree, so:
+1. **Back up** `config.yaml`, `data/holdings.csv`, `data/contributions.csv` (and `.env`) somewhere outside the repo.
+2. Pull / merge v0.3.
+3. **Restore** those files into place (they are now ignored by git, so they will never be staged again).
+4. `python terminal.py --migrate` (adds `schema_version`, `stress`, `chart`, the new data paths; keeps your comments and values; writes a `.bak`).
+5. Add `risk: {max_drawdown_pct: <your §2 number>}` and `freshness: {max_age_days: 120}` to the `handbook-rules` block in your `handbook.md`,
+   `usd_exposure_pct` and `factsheet_as_of` to your ETFs/trusts, then run `python terminal.py --doctor`.
+If real figures were ever committed to a public repo, deleting them in a new commit does not remove them from history.
+
+### Added
+- **Macro Shock Simulator** (`s`, `engine/stress_test.py`): deterministic three-layer stress test — market × beta, incremental sector
+  shocks through look-through weights, and a GBP/USD swing applied to look-through USD exposure. Presets (2020 COVID, 2022 tech & rates,
+  2022 UK Mini-Budget) live in `config.yaml`; custom inputs supported. Evaluates the §2 drawdown tolerance, `R-DD-01` tiers (pence-exact £
+  released), post-shock drift and `R-CAP-01/02`/`R-REB-01`/`R-CSH-01`. Wording scales by experience level. Co-Pilot: `stress`.
+- **Tear-sheet chart** (`engine/charting.py`, `ui_chart.py`): half-block candles with `│` wicks, line and area modes, `1W/1M/6M/1Y/5Y`,
+  weekly aggregation (Mon open / max high / min low / Fri close), SMA50/200, EMA20, Bollinger, volume, average-cost / 5-year-average /
+  analyst-target lines, `% vs benchmark` mode, hover + keyboard crosshair with a fixed readout strip, loading skeleton.
+- **Quick trade modal** (`+`, `engine/trade_log.py`): buy / sell / deposit / withdraw with a previewed, atomic, backed-up write of
+  `holdings.csv`, `contributions.csv`, an append-only `trades.csv` and a `journal.csv` (reason + handbook rule).
+- **Setup wizard portfolio builder** (`setup_isa.py`, `engine/portfolio_builder.py`): ISA / LISA / GIA holdings by share count or £ value,
+  live ticker validation (`VUAG` → `VUAG.L`, `GBp`/`GBP` scaling shown), optional ISA cost basis (required for GIA), running allocation total
+  with remainder-to-cash, scripted flags for non-interactive use.
+- **Feed resilience**: per-provider circuit breakers (429 → 5 min, persisted), batched Twelve Data history, SQLite bar store
+  (`engine/barstore.py`) with overlap-verified top-ups, instant paint from disk (`Desk.refresh_cached`), `FEED:` status badge.
+- **`--doctor`** offline health check, **config schema versions + `--migrate`**, rule **R-DAT-01** (stale hand-maintained fund data),
+  `risk.max_drawdown_pct` and `freshness.max_age_days` in the handbook rules.
+- Responsive layout: secondary panels collapse below 30 rows so nothing clips into the footer.
+- CI workflow (`repo_root_files/.github/workflows/tests.yml`), this changelog.
+
+### Changed
+- **Personal files are now git-ignored** (`config.yaml`, `data/*.csv`, `.env`); the fictional `config.example.yaml` and `data/*.example.csv`
+  are what is committed. A fresh clone runs on them labelled **SAMPLE DATA**, read-only.
+- Portfolio **health score no longer includes data quality**; with no prices it is `n/a` instead of a low number.
+- All wizard/app file writes are atomic (`.tmp` → `os.replace`) with `.bak`; `.env` is created owner-only (0600) before the swap.
+- ISA/LISA holdings may have a blank `avg_cost_gbp` (unknown, shown `—`, excluded from P&L).
+- `1W` added to the timeframes; `textual-plotext`/`plotext` are no longer needed.
+- The `R-DD-01` signal reads the §2 tolerance from the handbook instead of a hard-coded `-35%`.
+
+### Fixed
+- Trading 212 export header `Time (UTC)` is recognised by `engine/broker_import.py`.
+- Twelve Data series without a volume column (forex) report unknown volume, not 0.
+
+### Known limits
+See README → *Known limits*. Not modelled: same-day / 30-day CGT matching (the trade modal warns), Cash-ISA-only limit changes from April 2027.
+
+## [0.2.0] — 2026-11
+Provider chain (Twelve Data + Finnhub + yfinance/Stooq), News & Catalysts pane, 20-ticker universe with sleeves, on-demand search,
+Beginner/Intermediate/Advanced levels, timeframe toggles, dividend-income projection, `setup_isa.py` wizard.
+
+## [0.1.0] — 2026-11
+Local Textual terminal, ISA allowance engine (2026/27, flexible-ISA netting, Bed & ISA), GBp/GBP normalisation, handbook-driven signals,
+broker CSV importers, offline test suite.

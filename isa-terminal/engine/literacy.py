@@ -28,7 +28,7 @@ SEV_PLAIN = {"CRITICAL": "URGENT", "HIGH": "IMPORTANT", "MEDIUM": "WORTH A LOOK"
 ACTION_PLAIN = {"ACCUMULATE": "Consider adding", "HOLD OFF": "Wait a little", "TRIM WARNING": "Too big", "STOP ADDING": "Pause adding",
                 "TAX ALERT": "Tax deadline", "BED & ISA": "Tax saving", "SCREEN FAIL": "Check failed", "REVIEW": "Re-check",
                 "DEPLOY": "Put cash to work", "DEPLOY RESERVE": "Market fall plan", "CAUTION": "Heads-up", "PRICE ALERT": "Price alert",
-                "RSI ALERT": "Momentum alert", "DATA WARNING": "Data warning"}
+                "RSI ALERT": "Momentum alert", "DATA WARNING": "Data warning", "DATA NOTICE": "Data notice"}
 
 
 def normalise_level(level: str | None) -> str:
@@ -182,6 +182,7 @@ def rule_summary(rule_id: str, r: HandbookRules) -> str:
         "R-BED-01": "Move taxable holdings into the ISA, realising gains within the £3,000 CGT allowance.",
         "R-CSH-01": f"Hold about {cs.reserve_target_pct:.0f}% cash; put anything above {cs.max_cash_drag_pct:.0f}% to work.",
         "R-DD-01": "Invest the cash reserve in tiers as markets fall " + "/".join(f"{x.drop_pct:.0f}%" for x in dd.tiers) + ".",
+        "R-DAT-01": f"Fund details kept by hand (what a fund holds, its fees) should be re-checked every {r.freshness.max_age_days} days.",
     }.get(rule_id, "")
 
 
@@ -231,6 +232,8 @@ def what_it_means(sig: Signal, rules: HandbookRules, name_of: Callable[[str], st
         return f"A level you asked to be told about has been crossed for {nm}."
     if a == "DATA WARNING":
         return "The numbers on screen are not live right now. Please don't act on them."
+    if a == "DATA NOTICE":
+        return "Some fund details you keep by hand (what each fund holds, its fees) have not been checked for a while, so a few figures may be out of date."
     return ""
 
 
@@ -275,3 +278,111 @@ def unit_audit(q: Quote | None) -> str | None:
     if q.fx_rate and q.price_gbp is not None:
         return f"unit audit: {src}{q.currency} {q.price_native:,.2f} ÷ {q.fx_rate:.4f} GBP{q.currency} = £{q.price_gbp:,.2f}"
     return f"unit audit: {src}{rc} {q.price_native:,.2f} — {q.note or 'no GBP conversion available'}"
+
+
+# ------------------------------------------------------------------------------------------------ Macro Shock Simulator
+def _gbp(x: float) -> str:
+    return f"£{abs(x):,.0f}"
+
+
+def _scenario_sentence(sc) -> str:
+    bits: list[str] = []
+    if sc.market_pct:
+        bits.append(f"shares {'fall' if sc.market_pct < 0 else 'rise'} {abs(sc.market_pct):g}%")
+    for sec, v in sc.sectors.items():
+        if v:
+            bits.append(f"{sec} shares {'fall' if v < 0 else 'rise'} a further {abs(v):g}%")
+    if sc.gbpusd_pct:
+        bits.append(f"the pound {'weakens' if sc.gbpusd_pct < 0 else 'strengthens'} {abs(sc.gbpusd_pct):g}% against the dollar")
+    return "; ".join(bits) if bits else "nothing changes"
+
+
+def stress_view(res, level: str, rules: HandbookRules) -> list[tuple[str, str]]:
+    """(tone, text) lines describing a :class:`engine.stress_test.StressResult` for ``level``.
+
+    Tones: head | good | ok | warn | bad | dim. Wording only: every figure comes straight from ``res``. Beginner text carries
+    no jargon or rule IDs; Intermediate swaps IDs for one-line rule summaries; Advanced shows rule IDs and the factor maths.
+    Phrased as rule evaluations of the user's own handbook, never as instructions.
+    """
+    level = normalise_level(level)
+    sc, dd = res.scenario, res.drawdown
+    out: list[tuple[str, str]] = []
+    down = res.change_gbp < 0
+    tol = res.tolerance
+    reserve_pct = rules.cash.reserve_target_pct
+
+    if level == "beginner":
+        out.append(("head", f"What if… {_scenario_sentence(sc)}?"))
+        out.append(("bad" if down else "good", f"Your ISA would be worth about {_gbp(res.total_after)} instead of {_gbp(res.total_before)} — "
+                    f"{'down' if down else 'up'} {_gbp(res.change_gbp)} ({abs(res.change_pct):.1f}%)."))
+        if tol.status == "BREACH":
+            out.append(("bad", f"That is a bigger fall than the {tol.limit:g}% you wrote down as the most you can sit through."))
+        elif tol.status == "WITHIN" and down:
+            out.append(("good", f"That is inside the {tol.limit:g}% fall you wrote down as the most you can sit through."))
+        elif tol.status == "NOT SET":
+            out.append(("dim", "Your handbook does not say how big a fall you can sit through."))
+        if sc.gbpusd_pct < 0 and res.layers.layer3_gbp > 0:
+            out.append(("ok", f"A weaker pound makes dollar investments worth more in pounds, which softens the fall by about {_gbp(res.layers.layer3_gbp)}."))
+        elif sc.gbpusd_pct > 0 and res.layers.layer3_gbp < 0:
+            out.append(("warn", f"A stronger pound makes dollar investments worth less in pounds, adding about {_gbp(res.layers.layer3_gbp)} to the fall."))
+        if dd is not None and dd.tiers_after:
+            out.append(("warn", f"Your handbook's cash-reserve plan would start: about {_gbp(float(dd.unlocked_gbp))} of your {_gbp(float(dd.reserve_gbp))} reserve "
+                        f"would be released in {dd.tiers_after} step{'s' if dd.tiers_after != 1 else ''}."))
+        elif dd is not None:
+            out.append(("dim", "The market would not fall far enough to start your cash-reserve plan."))
+        for c in res.checks:
+            if c.rule == "R-CAP-01":
+                out.append(("warn", f"{c.subject} would grow to {c.value:.0f}% of your ISA, above your own {c.limit:g}% limit for a single holding."))
+            elif c.rule == "R-CAP-02":
+                out.append(("warn", f"{c.subject} companies would make up {c.value:.0f}% of your ISA once fund holdings are counted, above your {c.limit:g}% limit."))
+            elif c.rule == "R-CSH-01":
+                out.append(("dim", f"Cash would be {c.value:.0f}% of your ISA, more than the {c.limit:g}% you planned for."))
+        worst = res.movers(1)
+        if worst and worst[0].delta_gbp < 0:
+            out.append(("dim", f"Biggest single hit: {worst[0].name} ({_gbp(worst[0].delta_gbp)})."))
+        out.append(("dim", "A what-if built from your own handbook, not a forecast and not advice."))
+        return out
+
+    # ---- intermediate / advanced
+    adv = level == "advanced"
+    out.append(("head", f"{sc.name}: " + _scenario_sentence(sc)))
+    out.append(("bad" if down else "good", f"ISA value {_gbp(res.total_before)} → {_gbp(res.total_after)}  ({res.change_gbp:+,.0f} / {res.change_pct:+.1f}%)"))
+    L = res.layers
+    out.append(("dim", f"By layer: market {L.layer1_gbp:+,.0f} · sector {L.layer2_gbp:+,.0f} · sterling/dollar {L.layer3_gbp:+,.0f} · interaction {L.interaction_gbp:+,.0f}"
+                + ("   (market × β · Σ look-through sector weight × shock · (1/(1+dFX)−1) × look-through USD weight)" if adv else "")))
+    tone = {"BREACH": "bad", "WITHIN": "good", "NOT SET": "dim"}[tol.status]
+    out.append((tone, tol.headline if adv else
+                {"BREACH": f"The loss ({tol.value:.1f}%) is at or beyond your {tol.limit:g}% maximum-fall tolerance.",
+                 "WITHIN": f"The loss is inside your {tol.limit:g}% maximum-fall tolerance.",
+                 "NOT SET": "No maximum-fall tolerance is set in the handbook."}[tol.status]))
+    if dd is not None:
+        chk = res.drawdown_check
+        if adv:
+            out.append(("warn" if chk.status == "TRIGGER" else "dim", chk.headline))
+            out.append(("dim", f"      reference {dd.reference} {dd.drawdown_before_pct:.1f}% → {dd.drawdown_after_pct:.1f}% below its 52-week high; "
+                        f"reserve £{dd.reserve_gbp:,.2f}; tiers {dd.tiers_before}→{dd.tiers_after}; incremental £{dd.incremental_gbp:,.2f}"
+                        + (f"; next tier at -{dd.next_tier_pct:g}%" if dd.next_tier_pct is not None else "")))
+            for a in dd.assumed:
+                out.append(("dim", f"      assumption: {a}"))
+        else:
+            if dd.tiers_after:
+                out.append(("warn", f"Cash-reserve plan: tier {dd.tiers_after} of {len(rules.drawdown.tiers)} would apply — {dd.cumulative_pct:g}% of the reserve "
+                            f"(£{dd.unlocked_gbp:,.2f}), of which £{dd.incremental_gbp:,.2f} is new."))
+            else:
+                out.append(("dim", f"Cash-reserve plan: not triggered ({dd.reference} would be {dd.drawdown_after_pct:.1f}% below its 52-week high)."))
+    for c in res.checks:
+        if adv:
+            out.append(("warn", c.headline))
+        else:
+            out.append(("warn", strip_rule_ids(c.headline.replace("TRIGGER:", "").replace("STATUS:", "")).strip()
+                        + (f" — {rule_summary(c.rule, rules)}" if c.rule in ("R-CAP-01", "R-CAP-02", "R-CSH-01", "R-REB-01") else "")))
+    if res.beta_assumed:
+        out.append(("dim", ("β assumed 1.0 for: " if adv else "Market sensitivity assumed average for: ") + ", ".join(res.beta_assumed)))
+    if res.usd_unknown:
+        out.append(("dim", ("USD look-through unknown (excluded from layer 3): " if adv else "Dollar exposure unknown for: ") + ", ".join(res.usd_unknown)))
+    for s in res.unused_sectors:
+        out.append(("warn", f"No holding has any '{s}' exposure — check the sector name."))
+    for n in res.notes:
+        out.append(("dim", n))
+    out.append(("dim", "Rule evaluation of the handbook on a hypothetical scenario — not a forecast, not advice."))
+    return out

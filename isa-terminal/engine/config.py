@@ -8,6 +8,7 @@ import dataclasses
 import os
 import re
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -91,6 +92,18 @@ class ScoringRules:
 
 
 @dataclass(frozen=True)
+class RiskRules:
+    """handbook §2. ``None`` = the handbook states no machine-readable tolerance (the stress test then says so)."""
+    max_drawdown_pct: float | None = None       # portfolio drawdown I can sit through without selling (positive number)
+
+
+@dataclass(frozen=True)
+class FreshnessRules:
+    """How old hand-maintained fund data (sector look-through, USD exposure, TER) may get before it is flagged."""
+    max_age_days: int = 120
+
+
+@dataclass(frozen=True)
 class HandbookRules:
     position: PositionRules = field(default_factory=PositionRules)
     costs: CostRules = field(default_factory=CostRules)
@@ -101,6 +114,8 @@ class HandbookRules:
     cash: CashRules = field(default_factory=CashRules)
     drawdown: DrawdownRules = field(default_factory=DrawdownRules)
     scoring: ScoringRules = field(default_factory=ScoringRules)
+    risk: RiskRules = field(default_factory=RiskRules)
+    freshness: FreshnessRules = field(default_factory=FreshnessRules)
 
 
 _RULES_BLOCK = re.compile(r"```yaml[ \t]+handbook-rules[ \t]*\n(.*?)\n```", re.DOTALL)
@@ -139,7 +154,8 @@ def parse_handbook_rules(markdown: str) -> HandbookRules:
         raise ConfigError(f"handbook rules: unknown section(s) {sorted(unknown)} (valid: {sorted(sections)})")
 
     classes = {"position": PositionRules, "costs": CostRules, "quality": QualityRules, "analyst": AnalystRules,
-               "technicals": TechRules, "tax": TaxRules, "cash": CashRules, "scoring": ScoringRules}
+               "technicals": TechRules, "tax": TaxRules, "cash": CashRules, "scoring": ScoringRules,
+               "risk": RiskRules, "freshness": FreshnessRules}
     kwargs: dict[str, Any] = {name: _build(cls, raw.get(name), name) for name, cls in classes.items() if name in raw}
     if "position" in kwargs:
         pos = kwargs["position"]
@@ -161,6 +177,11 @@ def parse_handbook_rules(markdown: str) -> HandbookRules:
     rules = HandbookRules(**kwargs)
     if rules.position.max_single_position_pct <= 0 or rules.position.max_single_position_pct > 100:
         raise ConfigError("position.max_single_position_pct must be in (0, 100]")
+    mdd = rules.risk.max_drawdown_pct
+    if mdd is not None and not (0 < float(mdd) < 100):
+        raise ConfigError("risk.max_drawdown_pct must be a positive percentage below 100 (e.g. 35 for a -35% tolerance)")
+    if rules.freshness.max_age_days < 1:
+        raise ConfigError("freshness.max_age_days must be >= 1")
     return rules
 
 
@@ -206,6 +227,9 @@ class WatchItem:
     alerts: dict[str, float] = field(default_factory=dict)
     sleeve: str | None = None                  # core_etf | uk_div | trust | global_stock
     aliases: tuple[str, ...] = ()              # extra company names used to tag news ("Google" for GOOGL)
+    usd_exposure_pct: float | None = None      # look-through share of USD-denominated assets (funds; approximate)
+    beta: float | None = None                  # optional manual beta (else the provider's; else 1.0 in the stress test)
+    factsheet_as_of: str | None = None         # ISO date the look-through / USD / TER numbers were last refreshed
 
     @property
     def is_fund(self) -> bool:
@@ -214,6 +238,20 @@ class WatchItem:
     @property
     def is_passive(self) -> bool:
         return self.kind == "etf"
+
+
+SCHEMA_VERSION = 3                  # config.yaml layout version (engine/migrate.py upgrades older files; absent == 2)
+
+
+@dataclass(frozen=True)
+class StressPreset:
+    """A named macro scenario. ``sectors`` are *incremental* sector shocks on top of ``market_pct`` (layer 2)."""
+    id: str
+    name: str
+    market_pct: float
+    sectors: dict[str, float] = field(default_factory=dict)
+    gbpusd_pct: float = 0.0                    # change in GBPUSD (USD per 1 GBP); negative = sterling falls
+    note: str = ""
 
 
 @dataclass(frozen=True)
@@ -238,6 +276,17 @@ class AppConfig:
     default_alerts: dict[str, float]
     raw: dict[str, Any] = field(default_factory=dict, repr=False)
     experience_level: str = "advanced"
+    schema_version: int = 2
+    stress_presets: tuple[StressPreset, ...] = ()
+    chart_benchmark: str = "VWRP.L"
+    trades_csv: Path | None = None
+    journal_csv: Path | None = None
+    using_examples: tuple[str, ...] = ()       # personal files that do not exist yet, so the shipped *.example.* copies are shown instead
+
+    @property
+    def read_only(self) -> bool:
+        """True while any shipped example stands in for a personal file: the app must never write into those."""
+        return bool(self.using_examples)
 
     def watch(self, ticker: str) -> WatchItem | None:
         for w in self.watchlist:
@@ -255,8 +304,17 @@ class AppConfig:
         return {w.ticker: w.target_weight_pct / 100.0 for w in self.watchlist if w.target_weight_pct > 0}
 
 
+def example_of(path: Path) -> Path:
+    """``config.yaml`` -> ``config.example.yaml``; ``data/holdings.csv`` -> ``data/holdings.example.csv``."""
+    return path.with_name(f"{path.stem}.example{path.suffix}")
+
+
 def load_config(path: str | Path | None = None) -> AppConfig:
     p = Path(path) if path else ROOT / "config.yaml"
+    used: list[str] = []
+    if not p.exists() and example_of(p).exists():             # a fresh clone: show the shipped sample, clearly labelled, never edit it
+        p = example_of(p)
+        used.append("config.yaml")
     root = p.resolve().parent
     try:
         raw = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
@@ -291,9 +349,15 @@ def load_config(path: str | Path | None = None) -> AppConfig:
             look_through={str(k): float(v) for k, v in (w.get("look_through") or {}).items()},
             alerts={str(k): float(v) for k, v in (w.get("alerts") or {}).items()},
             sleeve=(str(w["sleeve"]) if w.get("sleeve") else None), aliases=tuple(str(a) for a in (w.get("aliases") or ())),
+            usd_exposure_pct=_opt_float(w.get("usd_exposure_pct"), f"{t}.usd_exposure_pct"),
+            beta=_opt_float(w.get("beta"), f"{t}.beta"),
+            factsheet_as_of=_opt_iso_date(w.get("factsheet_as_of"), f"{t}.factsheet_as_of"),
         ))
         if items[-1].sleeve is not None and items[-1].sleeve not in SLEEVES:
             raise ConfigError(f"{t}: sleeve '{items[-1].sleeve}' not in {sorted(SLEEVES)}")
+        ux = items[-1].usd_exposure_pct
+        if ux is not None and not (0.0 <= ux <= 100.0):
+            raise ConfigError(f"{t}: usd_exposure_pct must be between 0 and 100, got {ux:g}")
 
     cash_target = float(raw.get("cash_target_pct", 0) or 0)
     total = sum(i.target_weight_pct for i in items) + cash_target
@@ -309,13 +373,20 @@ def load_config(path: str | Path | None = None) -> AppConfig:
         v = Path(data.get(key, default))
         return v if v.is_absolute() else root / v
 
+    def data_file(key: str, default: str) -> Path:
+        v = rp(key, default)
+        if not v.exists() and example_of(v).exists():
+            used.append(v.name)
+            return example_of(v)
+        return v
+
     return AppConfig(
         root=root,
         monthly_contribution_gbp=float(prof.get("monthly_contribution_gbp", 0)),
         fractional_shares=bool(prof.get("fractional_shares", True)),
         min_order_gbp=float(prof.get("min_order_gbp", 0)),
-        holdings_csv=rp("holdings_csv", "data/holdings.csv"),
-        contributions_csv=rp("contributions_csv", "data/contributions.csv"),
+        holdings_csv=data_file("holdings_csv", "data/holdings.csv"),
+        contributions_csv=data_file("contributions_csv", "data/contributions.csv"),
         handbook_path=rp("handbook", "handbook.md"),
         cache_dir=rp("cache_dir", ".cache"),
         reports_dir=rp("reports_dir", "reports"),
@@ -327,7 +398,63 @@ def load_config(path: str | Path | None = None) -> AppConfig:
         cache_ttl={k: float(v) for k, v in (raw.get("cache_ttl_seconds") or {}).items()},
         default_alerts={k: float(v) for k, v in (raw.get("alerts") or {}).items()},
         raw=raw, experience_level=level,
+        schema_version=_schema_version(raw), stress_presets=_stress_presets(raw),
+        chart_benchmark=str((raw.get("chart") or {}).get("benchmark", "VWRP.L")).strip() or "VWRP.L",
+        trades_csv=rp("trades_csv", "data/trades.csv"), journal_csv=rp("journal_csv", "data/journal.csv"),
+        using_examples=tuple(dict.fromkeys(used)),
     )
+
+
+def _opt_float(v: Any, where: str) -> float | None:
+    if v is None or v == "":
+        return None
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        raise ConfigError(f"{where}: expected a number, got {v!r}") from None
+
+
+def _opt_iso_date(v: Any, where: str) -> str | None:
+    if v is None or v == "":
+        return None
+    s = v.isoformat() if hasattr(v, "isoformat") else str(v)        # YAML turns bare 2026-11-29 into a date
+    try:
+        return date.fromisoformat(s[:10]).isoformat()
+    except ValueError:
+        raise ConfigError(f"{where}: expected an ISO date like 2026-11-29, got {v!r}") from None
+
+
+def _schema_version(raw: dict[str, Any]) -> int:
+    try:
+        v = int(raw.get("schema_version", 2))
+    except (TypeError, ValueError):
+        raise ConfigError(f"schema_version must be an integer, got {raw.get('schema_version')!r}") from None
+    if v > SCHEMA_VERSION:
+        raise ConfigError(f"config.yaml has schema_version {v}, newer than this program understands ({SCHEMA_VERSION}); update the program")
+    return v
+
+
+def _stress_presets(raw: dict[str, Any]) -> tuple[StressPreset, ...]:
+    block = raw.get("stress") or {}
+    if not isinstance(block, dict):
+        raise ConfigError("stress: must be a mapping with a 'presets' list")
+    out: list[StressPreset] = []
+    seen: set[str] = set()
+    for i, p in enumerate(block.get("presets") or []):
+        where = f"stress.presets[{i}]"
+        if not isinstance(p, dict) or "id" not in p or "market_pct" not in p:
+            raise ConfigError(f"{where}: each preset needs at least 'id' and 'market_pct'")
+        pid = str(p["id"]).strip()
+        if pid in seen:
+            raise ConfigError(f"{where}: duplicate preset id '{pid}'")
+        seen.add(pid)
+        mkt, fx = _opt_float(p["market_pct"], f"{where}.market_pct"), _opt_float(p.get("gbpusd_pct", 0), f"{where}.gbpusd_pct")
+        sectors = {str(k): float(v) for k, v in (p.get("sectors") or {}).items()}
+        for label, v in (("market_pct", mkt), ("gbpusd_pct", fx), *((f"sectors.{k}", x) for k, x in sectors.items())):
+            if v is None or v <= -100.0:
+                raise ConfigError(f"{where}.{label}: a shock must be a number above -100 (%), got {v!r}")
+        out.append(StressPreset(pid, str(p.get("name") or pid), float(mkt), sectors, float(fx or 0.0), str(p.get("note") or "")))
+    return tuple(out)
 
 
 # --------------------------------------------------------------------------- .env

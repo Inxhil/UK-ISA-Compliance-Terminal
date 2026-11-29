@@ -9,6 +9,7 @@ import pandas as pd
 import pytest
 
 pytest.importorskip("textual")
+from conftest import EXAMPLE_CONFIG, build_project
 import terminal  # noqa: E402
 from engine import DISCLAIMER  # noqa: E402
 from engine.desk import Desk  # noqa: E402
@@ -21,9 +22,7 @@ SIZE = (200, 56)
 
 @pytest.fixture
 def project(tmp_path):
-    for f in ("config.yaml", "handbook.md"):
-        shutil.copy(ROOT / f, tmp_path / f)
-    shutil.copytree(ROOT / "data", tmp_path / "data", ignore=shutil.ignore_patterns("samples"))
+    build_project(tmp_path)
     return tmp_path
 
 
@@ -291,27 +290,9 @@ def test_editing_handbook_and_refreshing_updates_signals_in_the_ui(project):
 
 
 # ------------------------------------------------------------------------------------------ pure helpers
-def _df(n=1400):
-    idx = pd.bdate_range(end="2026-11-18", periods=n)
-    px = np.linspace(50, 150, n)
-    return pd.DataFrame({"Open": px, "High": px * 1.01, "Low": px * 0.99, "Close": px, "Volume": 1.0, "Dividends": 0.0}, index=idx)
-
-
-@pytest.mark.parametrize("rng,bar,maxn", [("1M", "daily bars", 21), ("6M", "weekly bars", 30), ("1Y", "weekly bars", 54),
-                                         ("5Y", "monthly bars", 62)])
-def test_prepare_chart_bar_counts_and_labels(rng, bar, maxn):
-    cd = terminal.prepare_chart(_df(), rng)
-    assert cd.bar == bar and (5 < len(cd.dates) <= maxn)
-    assert list(terminal.RANGES) == ["1M", "6M", "1Y", "5Y"]
-    assert len(cd.dates) == len(cd.open) == len(cd.high) == len(cd.low) == len(cd.close) == len(cd.sma50) == len(cd.sma200)
-    assert all(h >= l for h, l in zip(cd.high, cd.low)) and cd.dates == sorted(cd.dates)
-
-
-def test_prepare_chart_smas_use_full_history_not_just_the_window():
-    cd = terminal.prepare_chart(_df(), "1M")
-    assert cd.sma200[0] is not None and cd.sma50[0] is not None       # warm because computed before windowing
-    short = terminal.prepare_chart(_df(120), "1M")
-    assert short.sma200[-1] is None and short.sma50[-1] is not None   # genuinely unavailable stays None
+def test_the_chart_ranges_are_the_five_v03_timeframes():
+    """1W was added in v0.3. (The bar-count / weekly / SMA-warm-up maths moved to engine.charting and is tested in test_charting.py.)"""
+    assert list(terminal.RANGES) == ["1W", "1M", "6M", "1Y", "5Y"] and not hasattr(terminal, "prepare_chart")
 
 
 def test_target_range_bar_and_rating_bars():

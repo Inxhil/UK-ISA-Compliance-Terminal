@@ -1,0 +1,78 @@
+{
+ "MSFT": {
+  "meta": {
+   "symbol": "MSFT",
+   "interval": "1day",
+   "currency": "USD",
+   "exchange_timezone": "America/New_York",
+   "exchange": "NASDAQ",
+   "mic_code": "XNGS",
+   "type": "Common Stock"
+  },
+  "values": [
+   {
+    "datetime": "2026-11-27",
+    "open": "499.76001",
+    "high": "500.47000",
+    "low": "488.82999",
+    "close": "492.85001",
+    "volume": "12489400"
+   },
+   {
+    "datetime": "2026-11-25",
+    "open": "485.23001",
+    "high": "493.44000",
+    "low": "477.39001",
+    "close": "489.92999",
+    "volume": "26759500"
+   },
+   {
+    "datetime": "2026-11-24",
+    "open": "490.13000",
+    "high": "501.82001",
+    "low": "488.42999",
+    "close": "496.13000",
+    "volume": "23104500"
+   }
+  ],
+  "status": "ok"
+ },
+ "NVDA": {
+  "meta": {
+   "symbol": "NVDA",
+   "interval": "1day",
+   "currency": "USD",
+   "exchange_timezone": "America/New_York",
+   "exchange": "NASDAQ",
+   "mic_code": "XNGS",
+   "type": "Common Stock"
+  },
+  "values": [
+   {
+    "datetime": "2026-11-27",
+    "open": "151.89999",
+    "high": "151.98000",
+    "low": "145.39000",
+    "close": "150.49001",
+    "volume": "185759600"
+   },
+   {
+    "datetime": "2026-11-25",
+    "open": "144.059998",
+    "high": "150.37000",
+    "low": "141.17000",
+    "close": "149.30000",
+    "volume": "366571900"
+   },
+   {
+    "datetime": "2026-11-24",
+    "open": "159.10001",
+    "high": "159.92000",
+    "low": "150.5",
+    "close": "155.38000",
+    "volume": "386223600"
+   }
+  ],
+  "status": "ok"
+ }
+}

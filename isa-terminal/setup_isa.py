@@ -4,8 +4,10 @@
     python setup_isa.py                       # guided prompts
     python setup_isa.py --non-interactive --level beginner --remaining 7500 --monthly 500   # scripted
 
-It configures, in order: your experience level, how much of this tax year's ISA allowance is left, your monthly
+It configures, in order: (0) your real holdings across ISA / Lifetime ISA / GIA - by share count or £ value, with live ticker
+validation and target weights - then your experience level, how much of this tax year's ISA allowance is left, your monthly
 contribution, and (optionally) the Twelve Data / Finnhub API keys. Nothing is required: press Enter to skip any step.
+Personal files (config.yaml, data/*.csv, .env) are created from the shipped *.example.* files and are git-ignored.
 
 Safety: existing files are backed up (``*.bak``) before they are changed, API keys are typed hidden and stored only in
 ``.env`` (mode 600, git-ignored), and nothing here ever prints a key back.
@@ -31,6 +33,11 @@ from engine import DISCLAIMER, __version__
 from engine.config import EXPERIENCE_LEVELS, ConfigError, load_config
 from engine.config_edit import set_experience_level, set_monthly_contribution
 from engine.isa_engine import now_london, rules_for, tax_year_for
+from engine.portfolio_builder import (KIND_WRAPPER, WRAPPER_KIND, BuilderError, HoldingDraft, TickerCheck, account_id, allocation_status,
+                                      cost_scale_warning, draft_rows, merge_draft, parse_decimal, parse_wrapper, suggest_targets,
+                                      units_from_value, validate_ticker)
+from engine.providers import normalise_user_ticker
+from engine.trade_log import atomic_write, atomic_write_csv
 
 LEVEL_HELP = {"beginner": "plain English, no jargon, a visual allowance bar",
               "intermediate": "yield, P/E, analyst view and the monthly buy planner",
@@ -81,7 +88,8 @@ def mask(secret: str) -> str:
 
 # =============================================================================================== file operations
 def write_env_keys(path: Path, updates: Mapping[str, str]) -> None:
-    """Merge ``updates`` into ``.env`` (keeps unrelated lines and comments), chmod 600. Values are never logged."""
+    """Merge ``updates`` into ``.env`` (keeps unrelated lines and comments). Written atomically and created owner-only (0600)
+    BEFORE the swap, so a key is never readable with default permissions. Values are never logged."""
     lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
     done: set[str] = set()
     out: list[str] = []
@@ -93,8 +101,7 @@ def write_env_keys(path: Path, updates: Mapping[str, str]) -> None:
         else:
             out.append(line)
     out += [f"{k}={v}" for k, v in updates.items() if k not in done]
-    path.write_text("\n".join(out).rstrip("\n") + "\n", encoding="utf-8")
-    os.chmod(path, 0o600)
+    atomic_write(path, "\n".join(out).rstrip("\n") + "\n", backup=False, mode=0o600)     # no .env.bak: it would just copy the secret
 
 
 def read_env_keys(path: Path) -> dict[str, str]:
@@ -113,19 +120,33 @@ def _backup(path: Path) -> None:
 
 
 def write_opening_ledger(path: Path, rows: Sequence[tuple[date, str, Decimal, str]]) -> None:
-    """Replace contributions.csv with opening-balance rows (backup first)."""
-    _backup(path)
-    with open(path, "w", newline="", encoding="utf-8") as fh:
-        w = csv.writer(fh)
-        w.writerow(["date", "account", "type", "amount_gbp", "note"])
-        for d, acct, amt, note in rows:
-            w.writerow([d.isoformat(), acct, "deposit", f"{amt:.2f}", note])
+    """Replace contributions.csv with opening-balance rows (atomic; previous file kept as .bak)."""
+    atomic_write_csv(path, ("date", "account", "type", "amount_gbp", "note"),
+                     [{"date": d.isoformat(), "account": acct, "type": "deposit", "amount_gbp": f"{amt:.2f}", "note": note} for d, acct, amt, note in rows])
 
 
 def write_empty_holdings(path: Path) -> None:
-    _backup(path)
-    with open(path, "w", newline="", encoding="utf-8") as fh:
-        csv.writer(fh).writerow(["account", "ticker", "quantity", "avg_cost_gbp", "as_of", "note"])
+    atomic_write_csv(path, ("account", "ticker", "quantity", "avg_cost_gbp", "as_of", "note"), [])
+
+
+def ensure_personal_files(root: Path) -> list[str]:
+    """Create ``config.yaml`` and the two CSVs from their shipped ``*.example.*`` originals if they do not exist (never overwrites).
+
+    The personal copies are git-ignored; the examples are the only files that get committed."""
+    from engine.config import example_of
+    made: list[str] = []
+    for rel in ("config.yaml", "data/holdings.csv", "data/contributions.csv"):
+        dst = Path(root) / rel
+        src = example_of(dst)
+        if dst.exists() or not src.exists():
+            continue
+        text = src.read_text(encoding="utf-8")
+        lines = text.splitlines()
+        if rel == "config.yaml" and len(lines) > 4 and "SHIPPED EXAMPLE" in lines[1]:
+            text = "\n".join(lines[4:]) + "\n"                      # drop the 4-line 'this is the shipped example' banner from your copy
+        atomic_write(dst, text, backup=False)
+        made.append(rel)
+    return made
 
 
 # =============================================================================================== the wizard
@@ -148,6 +169,8 @@ def run_wizard(root: Path, *, answers: Mapping[str, Any] | None = None, interact
     cfg_path = root / "config.yaml"
     env_path = root / ".env"
     res = WizardResult()
+    for rel in ensure_personal_files(root):
+        res.actions.append(f"created {rel} from the shipped example (your own copy; it is git-ignored)")
     cfg = load_config(cfg_path)
     ty = tax_year_for(now or now_london())
     rules = rules_for(ty.start_year)
@@ -282,9 +305,437 @@ def _yes(text: str) -> bool:
     return text.strip().lower() in ("y", "yes")
 
 
+# =============================================================================================== portfolio builder
+@dataclass
+class BuilderResult:
+    holdings: list[HoldingDraft] = field(default_factory=list)
+    cash: dict[str, Decimal] = field(default_factory=dict)
+    targets: dict[str, float] = field(default_factory=dict)
+    cash_pct: float | None = None
+    new_accounts: list[dict[str, Any]] = field(default_factory=list)
+    removed_accounts: list[str] = field(default_factory=list)
+    actions: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    skipped: list[str] = field(default_factory=list)
+    fresh: bool = False
+
+
+def _market(root: Path, cfg):
+    """A live-only MarketIntel (never DEMO: demo data must not 'validate' a ticker). Only ticker symbols ever leave the machine."""
+    from engine.config import load_env
+    from engine.market_intel import MarketIntel
+    load_env(root / ".env")
+    return MarketIntel(cfg.cache_dir, ttl=cfg.cache_ttl, mode="live", finnhub_key=os.environ.get("FINNHUB_API_KEY") or None,
+                       td_key=os.environ.get("TWELVEDATA_API_KEY") or None)
+
+
+def _same_as_example(root: Path, path: Path, example_name: str) -> bool:
+    ex = root / "data" / example_name
+    return ex.exists() and Path(path).exists() and ex.read_bytes() == Path(path).read_bytes()
+
+
+def _is_sample(root: Path, cfg) -> bool:
+    return _same_as_example(root, cfg.holdings_csv, "holdings.example.csv")
+
+
+def run_portfolio_builder(root: Path, *, answers: Mapping[str, Any] | None = None, interactive: bool = True,
+                          input_fn: Callable[[str], str] = input, out: Callable[[str], None] = print,
+                          now: datetime | None = None, mi: Any | None = None) -> BuilderResult:
+    """Enter your real holdings across ISA / LISA / GIA, as a share count or a £ value, with live ticker validation, an optional
+    cost basis (required in a GIA), a running allocation total, and atomic, backed-up writes of holdings.csv and config.yaml.
+
+    Scripted use: ``answers`` may hold ``builder_mode`` (fresh|add), ``accounts`` [{id, broker, wrapper, flexible}],
+    ``holdings`` [{account, ticker, shares|value, cost}], ``cash`` {account: £}, ``targets`` ({ticker: %} or ``"current"``),
+    ``remainder_to_cash``, ``whole_shares``, ``verify`` (False = skip live validation).
+    """
+    ans = dict(answers or {})
+    root = Path(root)
+    cfg_path = root / "config.yaml"
+    res = BuilderResult()
+    for rel in ensure_personal_files(root):
+        res.actions.append(f"created {rel} from the shipped example (your own copy; it is git-ignored)")
+    cfg = load_config(cfg_path)
+    when = (now or now_london()).date()
+    scripted = ans.get("holdings") is not None
+    verify = ans.get("verify", True) is not False
+    if not scripted and not interactive:
+        res.skipped.append("portfolio builder (nothing to do)")
+        return res
+    if mi is None and verify:
+        mi = _market(root, cfg)
+    elif not verify:
+        mi = None
+    watch = {w.ticker: w for w in cfg.watchlist}
+
+    def say(msg: str = "") -> None:
+        out(msg)
+
+    def prompt(text: str, parse: Callable[[str], Any], default: Any = None, retries: int = 5):
+        for _ in range(retries):
+            try:
+                return parse(input_fn(text))
+            except (WizardError, BuilderError) as exc:
+                say(f"  ✗ {exc}")
+        say("  (too many invalid answers — skipping)")
+        return default
+
+    # ---- mode -----------------------------------------------------------------------------------------------
+    sample = _is_sample(root, cfg)
+    if scripted:
+        fresh = str(ans.get("builder_mode", "add")).lower().startswith("f")
+    else:
+        say("\nYour portfolio — add what you actually hold, in any mix of ISA / Lifetime ISA / GIA.")
+        say("     Only ticker symbols are looked up online; amounts, costs and balances never leave this computer.")
+        if sample:
+            say("     (The files currently hold a fictional SAMPLE portfolio.)")
+        fresh = bool(prompt("     1) Start fresh (replace the sample)   2) Add to / update my current records   "
+                            f"[{'1' if sample else '2'}]: ",
+                            lambda t: {"": sample, "1": True, "2": False}.get(t.strip(), None) if t.strip() in ("", "1", "2") else _bad("type 1 or 2"), sample))
+        if fresh and not sample and not _yes(input_fn("     This REPLACES your current holdings and accounts (backups are kept as .bak). Continue? [y/N]: ")):
+            fresh = False
+            say("     Keeping your current records; new entries will be added to them.")
+    res.fresh = fresh
+
+    accounts: dict[str, dict[str, Any]] = {} if fresh else {a.id: {"id": a.id, "broker": a.broker, "kind": a.kind, "flexible": a.flexible} for a in cfg.accounts.values()}
+    original_ids = set(cfg.accounts)
+    drafts: list[HoldingDraft] = []
+    cash: dict[str, Decimal] = {}
+    checks: dict[str, Any] = {}                       # ticker -> TickerCheck (for names, prices, config entries)
+    whole = ans.get("whole_shares")
+
+    def need_account(acct_id: str, wrapper: str | None = None, broker: str = "", flexible: bool = False) -> dict[str, Any]:
+        if acct_id in accounts:
+            return accounts[acct_id]
+        if wrapper is None:
+            raise BuilderError(f"unknown account '{acct_id}' — declare it under `accounts` first")
+        a = {"id": acct_id, "broker": broker or acct_id, "kind": WRAPPER_KIND[wrapper], "flexible": bool(flexible) and wrapper == "ISA"}
+        accounts[acct_id] = a
+        res.new_accounts.append(a)
+        return a
+
+    def resolve(raw: str, *, auto: bool) -> TickerCheck | None:
+        chk = validate_ticker(raw, mi, watch)
+        if not chk.ok:
+            if auto:
+                raise BuilderError(chk.message)
+            say(f"     ✗ {chk.message}")
+            return None
+        if len(chk.alternatives) and chk.ticker and not chk.offline:
+            if auto:
+                raise BuilderError(f"'{raw}' is ambiguous (matches {chk.ticker} and {', '.join(chk.alternatives)}); give the exact symbol")
+            opts = [chk.ticker, *chk.alternatives]
+            say(f"     '{raw}' matches more than one listing: " + "  ".join(f"{i}) {o}" for i, o in enumerate(opts, 1)))
+            pick = prompt(f"     Which one? [1]: ", lambda t: opts[int(t) - 1] if t.strip().isdigit() and 0 < int(t) <= len(opts) else (opts[0] if not t.strip() else _bad("pick a number from the list")), opts[0])
+            chk = validate_ticker(pick, mi, watch)
+        say(f"     ✓ {chk.message}")
+        if chk.unit_line:
+            say(f"       {chk.unit_line}")
+        if chk.offline:
+            res.warnings.append(f"{chk.ticker}: not verified ({chk.message})")
+        if chk.corrected_from and chk.ticker != normalise_user_ticker(chk.corrected_from) and not auto:
+            if not _yes(input_fn(f"     Use {chk.ticker} instead of '{chk.corrected_from}'? [Y/n]: ") or "y"):
+                return None
+        return chk
+
+    def add_holding(acct: dict[str, Any], raw: str, shares: str | None, value: str | None, cost: str | None, *, auto: bool) -> bool:
+        chk = resolve(raw, auto=auto)
+        if chk is None:
+            return False
+        checks[chk.ticker] = chk
+        wrapper = KIND_WRAPPER.get(acct["kind"], "ISA")
+        qty: Decimal | None = None
+        note = ""
+        px = chk.price_gbp
+        if shares is None and value is None and not auto:
+            how = prompt("     Enter it as  1) number of shares   2) current £ value  [1]: ", lambda t: {"": 1, "1": 1, "2": 2}.get(t.strip()) or _bad("type 1 or 2"), 1)
+            if how == 2:
+                value = input_fn("     Current value of this holding in £: ")
+            else:
+                shares = input_fn("     Number of shares (fractions allowed): ")
+        if shares is not None:
+            qty = parse_decimal(str(shares), what="number of shares")
+        elif value is not None:
+            val = parse_decimal(str(value), what="£ value")
+            if px is None:
+                raise BuilderError(f"can't convert £{val:,.2f} to shares for {chk.ticker}: no live GBP price (enter a share count instead)")
+            qty, left = units_from_value(val, px, whole_only=bool(whole))
+            note = f"estimated from £{val:,.2f} at £{px:,.2f} on {when.isoformat()}"
+            say(f"       ≈ {_fmt_q(qty)} shares at £{px:,.2f}" + (f" (£{left:,.2f} left over: whole shares only)" if whole else ""))
+        if qty is None or qty <= 0:
+            raise BuilderError("enter a number of shares or a £ value")
+        # cost basis: optional in an ISA/LISA, required in a GIA
+        c: Decimal | None = None
+        raw_cost = cost
+        while True:
+            if raw_cost is None and not auto:
+                hint = ("required for a GIA (needed for Bed & ISA gains; type 'skip' to leave this holding out) — average buy price per share in £: "
+                        if wrapper == "GIA" else "optional (Enter to skip; gains inside an ISA are tax-free) — average buy price per share in £: ")
+                raw_cost = input_fn(f"     Cost basis, {hint}")
+            txt = (raw_cost or "").strip()
+            if txt.lower() == "skip" and wrapper == "GIA" and not auto:
+                say(f"     – {chk.ticker} left out")
+                return False
+            try:
+                c = parse_decimal(txt, what="price per share")
+            except BuilderError as exc:
+                if auto:
+                    raise
+                say(f"  ✗ {exc}")
+                raw_cost = None
+                continue
+            if c is None and wrapper == "GIA":
+                if auto:
+                    raise BuilderError(f"{chk.ticker} in a GIA needs a cost (avg buy price per share, £) for Bed & ISA gains")
+                say("  ✗ a GIA holding needs its cost — type the price, or 'skip' to leave this holding out")
+                raw_cost = None
+                continue
+            if c is not None and (warn := cost_scale_warning(c, px)):
+                if auto:
+                    raise BuilderError(warn)
+                say(f"  ⚠ {warn}")
+                if not _yes(input_fn("     Use this cost anyway? [y/N]: ")):
+                    raw_cost = None
+                    continue
+            break
+        merge_draft(drafts, HoldingDraft(acct["id"], chk.ticker, qty, c, note, (float(qty) * px) if px else None))
+        say(f"     + {acct['id']}: {_fmt_q(qty)} × {chk.ticker}" + (f" @ avg £{c:,.2f}" if c else " (cost unknown)"))
+        return True
+
+    # ---- accounts + holdings ------------------------------------------------------------------------------------
+    if scripted:
+        for a in ans.get("accounts") or []:
+            need_account(str(a["id"]), parse_wrapper(a.get("wrapper") or KIND_WRAPPER.get(str(a.get("kind", "")), "ISA")), str(a.get("broker", "")), bool(a.get("flexible")))
+        for h in ans["holdings"]:
+            acct = need_account(str(h["account"]))
+            add_holding(acct, str(h["ticker"]), h.get("shares"), h.get("value"), h.get("cost"), auto=True)
+        for a_id, amt in (ans.get("cash") or {}).items():
+            need_account(str(a_id))
+            cash[str(a_id)] = parse_decimal(str(amt), what="cash amount", positive=False) or Decimal(0)
+    else:
+        while True:
+            say("")
+            w = prompt("   Add holdings in which kind of account?  1) ISA  2) Lifetime ISA  3) GIA   (Enter = finished): ",
+                       lambda t: None if not t.strip() else parse_wrapper(t), None)
+            if w is None:
+                break
+            want = WRAPPER_KIND[w]
+            have = [a["id"] for a in accounts.values() if KIND_WRAPPER.get(a["kind"]) == w]
+            say(f"   Existing {w} accounts: {have}" if have else f"   No {w} account yet.")
+            name = prompt("   Type its id, or a NEW broker name (e.g. 'Trading 212'): ", lambda t: t.strip() or _bad("enter a name"), None)
+            if not name:
+                continue
+            ex = next((i for i in have if i.lower() == name.lower()), None)
+            if ex:
+                acct = accounts[ex]
+            else:
+                new_id = account_id(name, w, accounts)
+                flexible = w == "ISA" and _yes(input_fn(f"   Is {new_id} a FLEXIBLE ISA? (ask your provider; a withdrawal can then be replaced the same tax year) [y/N]: "))
+                acct = need_account(new_id, w, name, flexible)
+                say(f"   → new account {new_id} ({w.lower()}{', flexible' if flexible else ''})")
+            say(f"   Holdings in {acct['id']} — Enter on the ticker prompt when done.")
+            while True:
+                t = input_fn("   Ticker (e.g. VUAG.L, MSFT; Enter = done): ").strip()
+                if not t:
+                    break
+                add_holding(acct, t, None, None, None, auto=False)
+            c = prompt(f"   Uninvested cash in {acct['id']} in £ (Enter = none): ", lambda t: parse_decimal(t, what="cash amount", positive=False), None)
+            if c:
+                cash[acct["id"]] = cash.get(acct["id"], Decimal(0)) + c
+    if not drafts and not cash:
+        res.skipped.append("portfolio builder (no holdings entered)")
+        return res
+    if not any(KIND_WRAPPER.get(a["kind"]) == "ISA" for a in accounts.values()) and fresh:
+        res.warnings.append("no ISA account was defined; add one before using the allowance tracker")
+
+    # ---- allocation ---------------------------------------------------------------------------------------------
+    isa_ids = {a["id"] for a in accounts.values() if a["kind"] in ("SS_ISA", "CASH_ISA", "IFISA", "LISA")}
+    values: dict[str, float] = {}
+    unpriced: list[str] = []
+    for d in drafts:
+        if d.account in isa_ids:
+            if d.value_gbp is None:
+                unpriced.append(d.ticker)
+            else:
+                values[d.ticker] = values.get(d.ticker, 0.0) + d.value_gbp
+    isa_cash = float(sum(c for a, c in cash.items() if a in isa_ids))
+    base_targets = {} if fresh else {w.ticker: w.target_weight_pct for w in cfg.watchlist if w.target_weight_pct > 0}
+    base_cash = 0.0 if fresh else cfg.cash_target_pct
+    targets: dict[str, float] = dict(base_targets)
+    cash_pct = base_cash
+    isa_tickers = sorted({d.ticker for d in drafts if d.account in isa_ids})
+    if scripted:
+        spec = ans.get("targets")
+        if spec == "current":
+            sug, cp = suggest_targets(values, isa_cash)
+            targets = {**targets, **sug}
+            cash_pct = cp
+        elif isinstance(spec, Mapping):
+            targets = {**targets, **{str(k): float(v) for k, v in spec.items()}}
+            if ans.get("cash_pct") is not None:
+                cash_pct = float(ans["cash_pct"])
+        if ans.get("remainder_to_cash"):
+            cash_pct = round(cash_pct + max(0.0, allocation_status(targets, cash_pct).remainder), 4)
+    elif isa_tickers:
+        say("\nTarget weights — your share of the ISA that each holding should be (the buy plan steers toward them).")
+        total = sum(values.values()) + isa_cash
+        for t in isa_tickers:
+            say(f"   {t:<10} now {values.get(t, 0) / total * 100:5.1f}%" if total and t in values else f"   {t:<10} now   n/a")
+        if total and not unpriced and _yes(input_fn("   Use today's weights as your targets? [Y/n]: ") or "y"):
+            sug, cp = suggest_targets(values, isa_cash)
+            targets = {**targets, **sug}
+            cash_pct = cp
+        else:
+            while True:
+                for t in isa_tickers:
+                    cur = f" [{values[t] / total * 100:.1f}]" if total and t in values else ""
+                    v = prompt(f"   Target % for {t}{cur}: ", lambda s, t=t: float(parse_decimal(s, what="percentage", positive=False)) if s.strip() else (values.get(t, 0) / total * 100 if total and t in values else 0.0), 0.0)
+                    targets[t] = round(float(v), 2)
+                    say("   " + allocation_status(targets, cash_pct).line)
+                st = allocation_status(targets, cash_pct)
+                if st.over:
+                    say("   ✗ that's more than 100% — let's go through them again.")
+                    targets = dict(base_targets)
+                    continue
+                break
+        st = allocation_status(targets, cash_pct)
+        say("\n   " + st.line)
+        if st.remainder > 0.005:
+            if _yes(input_fn(f"   Assign the remaining {st.remainder:g}% to your cash reserve sleeve? [Y/n]: ") or "y"):
+                cash_pct = round(cash_pct + st.remainder, 4)
+            else:
+                say("   (config.yaml needs targets + cash to total exactly 100% — the remainder goes to cash.)")
+                cash_pct = round(cash_pct + st.remainder, 4)
+    st = allocation_status(targets, cash_pct)
+    if st.over:
+        raise BuilderError(f"target weights are over-allocated by {-st.remainder:g}% — they must total 100% with the cash sleeve")
+    if st.remainder > 0.005:
+        cash_pct = round(cash_pct + st.remainder, 4)                      # unallocated remainder always lands in the cash sleeve
+    for t in list(targets):
+        if t not in isa_tickers and t not in watch and t not in base_targets:
+            targets.pop(t)
+    res.targets, res.cash_pct = targets, cash_pct
+
+    if whole is None and not scripted and drafts:
+        whole = _yes(input_fn("\n   Do you buy WHOLE shares only (no fractions)? [y/N]: "))
+
+    # ---- commit (config + holdings, all-or-nothing, with .bak) --------------------------------------------------------
+    from engine.config_edit import apply_portfolio_setup
+    from engine.trade_log import read_books
+    used = {d.account for d in drafts} | set(cash)
+    holdings_csv = cfg.holdings_csv
+    ledger_sample = fresh and _same_as_example(root, cfg.contributions_csv, "contributions.example.csv")
+    ledger_accts = set() if ledger_sample else _ledger_accounts(cfg.contributions_csv)          # a REAL ledger is never touched
+    drop = [i for i in (original_ids if fresh else set()) if i not in used and i not in ledger_accts]
+    kept = [i for i in (original_ids if fresh else set()) if i not in used and i in ledger_accts]
+    watch_items = [dict(chk.item) for t, chk in checks.items() if t not in watch and chk.item and t in {d.ticker for d in drafts}]
+    snap_cfg = cfg_path.read_bytes()
+    snap_hold = holdings_csv.read_bytes() if holdings_csv.exists() else None
+    ledger_csv = cfg.contributions_csv
+    snap_ledger = ledger_csv.read_bytes() if ledger_csv.exists() else None
+    try:
+        apply_portfolio_setup(cfg_path, accounts=[a for a in res.new_accounts], watch_items=watch_items, targets=targets, cash_pct=cash_pct,
+                              reset_other_targets=fresh, whole_shares_only=bool(whole) if whole is not None else None, remove_accounts=drop)
+        fields = ["account", "ticker", "quantity", "avg_cost_gbp", "as_of", "note"]
+        if fresh or not holdings_csv.exists():
+            rows = draft_rows(drafts, cash, fields, when.isoformat())
+        else:
+            books = read_books(holdings_csv, cfg.contributions_csv, None)
+            fields = books.holdings_fields
+            touched = {(d.account, d.ticker) for d in drafts} | {(a, "CASH") for a in cash}
+            rows = [r for r in books.holdings if (r.get("account"), r.get("ticker")) not in touched] + draft_rows(drafts, cash, fields, when.isoformat())
+        atomic_write_csv(holdings_csv, fields, rows)
+        if ledger_sample:
+            write_opening_ledger(ledger_csv, [])                  # the fictional sample ledger goes too (the allowance step refills it)
+            res.actions.append("sample contributions ledger cleared (kept as .bak)")
+    except BaseException:
+        if snap_ledger is None:
+            ledger_csv.unlink(missing_ok=True)
+        else:
+            ledger_csv.write_bytes(snap_ledger)
+        cfg_path.write_bytes(snap_cfg)
+        if snap_hold is None:
+            holdings_csv.unlink(missing_ok=True)
+        else:
+            holdings_csv.write_bytes(snap_hold)
+        raise
+    res.holdings, res.cash, res.removed_accounts = drafts, cash, drop
+    res.actions.append(f"{len(drafts)} holding(s) across {len(used)} account(s) saved to {holdings_csv.name} (previous file kept as .bak)")
+    if res.new_accounts:
+        res.actions.append("accounts added to config.yaml: " + ", ".join(a["id"] for a in res.new_accounts))
+    if drop:
+        res.actions.append("sample accounts removed: " + ", ".join(sorted(drop)))
+    if kept:
+        res.warnings.append("kept sample account(s) " + ", ".join(sorted(kept)) + " because contributions.csv still refers to them")
+    res.actions.append("target weights saved; " + allocation_status(targets, cash_pct).line)
+    try:
+        from engine.config import load_handbook_rules
+        hb = load_handbook_rules(cfg.handbook_path).cash.reserve_target_pct
+        if abs(hb - cash_pct) > 1e-9:
+            res.warnings.append(f"your cash sleeve is {cash_pct:g}% but handbook.md says cash.reserve_target_pct {hb:g}% — the buy plan uses {cash_pct:g}%, "
+                                f"rule R-CSH-01 uses {hb:g}%. The handbook is yours, so it was not changed; make them agree.")
+    except ConfigError:
+        pass
+    if whole is not None:
+        res.actions.append("whole-share orders: " + ("on" if whole else "off"))
+    say("")
+    for a in res.actions:
+        say(f"  ✓ {a}")
+    for w_ in res.warnings:
+        say(f"  ⚠ {w_}")
+    return res
+
+
+def _bad(msg: str):
+    raise BuilderError(msg)
+
+
+def _fmt_q(q: Decimal) -> str:
+    return f"{q:f}".rstrip("0").rstrip(".") if "." in f"{q:f}" else f"{q:f}"
+
+
+def _ledger_accounts(path: Path) -> set[str]:
+    try:
+        from engine.isa_engine import parse_ledger_csv
+        return {e.account for e in parse_ledger_csv(path)}
+    except Exception:                                               # noqa: BLE001 - a missing/odd ledger just means nothing to protect
+        return set()
+
+
 # =============================================================================================== CLI
+def _split_spec(spec: str, parts: tuple[int, int], what: str) -> list[str]:
+    bits = [b.strip() for b in spec.split(":")]
+    if not (parts[0] <= len(bits) <= parts[1]) or not all(bits[:parts[0]]):
+        raise WizardError(f"{what}: expected {'ACCOUNT:TICKER:AMOUNT[:COST]' if parts[0] == 3 else 'a value like ACCOUNT:AMOUNT'}, got '{spec}'")
+    return bits
+
+
+def builder_answers(a: argparse.Namespace) -> dict[str, Any] | None:
+    """Turn the scripted-portfolio flags into ``run_portfolio_builder`` answers (None when none were given)."""
+    if not (a.holding or a.holding_value or a.cash or a.account_new):
+        return None
+    ans: dict[str, Any] = {"holdings": [], "builder_mode": "fresh" if a.fresh else "add", "verify": not a.no_verify}
+    for spec in a.holding or []:
+        b = _split_spec(spec, (3, 4), "--holding")
+        ans["holdings"].append({"account": b[0], "ticker": b[1], "shares": b[2], "cost": b[3] if len(b) > 3 and b[3] else None})
+    for spec in a.holding_value or []:
+        b = _split_spec(spec, (3, 4), "--holding-value")
+        ans["holdings"].append({"account": b[0], "ticker": b[1], "value": b[2], "cost": b[3] if len(b) > 3 and b[3] else None})
+    ans["cash"] = {b[0]: b[1] for b in (_split_spec(c, (2, 2), "--cash") for c in a.cash or [])}
+    ans["accounts"] = []
+    for spec in a.account_new or []:
+        b = _split_spec(spec, (3, 4), "--account-new")
+        ans["accounts"].append({"id": b[0], "broker": b[1], "wrapper": b[2], "flexible": len(b) > 3 and b[3].lower().startswith("flex")})
+    if a.target_current:
+        ans["targets"] = "current"
+    if a.remainder_to_cash:
+        ans["remainder_to_cash"] = True
+    if a.whole_shares:
+        ans["whole_shares"] = True
+    return ans
+
+
 def main(argv: Sequence[str] | None = None, *, root: Path | None = None, input_fn: Callable[[str], str] = input,
-         getpass_fn: Callable[[str], str] = getpass.getpass, out: Callable[[str], None] = print) -> int:
+         getpass_fn: Callable[[str], str] = getpass.getpass, out: Callable[[str], None] = print, market: Any | None = None) -> int:
     ap = argparse.ArgumentParser(description="First-run wizard for the UK ISA Command Centre. " + DISCLAIMER)
     ap.add_argument("--non-interactive", action="store_true", help="never prompt; use only the flags below")
     ap.add_argument("--level", choices=EXPERIENCE_LEVELS)
@@ -295,6 +746,16 @@ def main(argv: Sequence[str] | None = None, *, root: Path | None = None, input_f
     ap.add_argument("--fresh-portfolio", action="store_true", help="empty data/holdings.csv (sample saved as .bak)")
     ap.add_argument("--td-key", help="Twelve Data key (prefer the hidden prompt: command-line args are visible in `ps`)")
     ap.add_argument("--finnhub-key", help="Finnhub key (prefer the hidden prompt)")
+    g = ap.add_argument_group("portfolio builder (scripted; amounts never leave this computer, only ticker symbols are looked up)")
+    g.add_argument("--account-new", action="append", metavar="ID:BROKER:ISA|LISA|GIA[:flexible]", help="declare an account (repeatable)")
+    g.add_argument("--holding", action="append", metavar="ACCOUNT:TICKER:SHARES[:COST]", help="a holding by share count (repeatable); COST = £ per share")
+    g.add_argument("--holding-value", action="append", metavar="ACCOUNT:TICKER:£VALUE[:COST]", help="a holding by current £ value (converted at the live price)")
+    g.add_argument("--cash", action="append", metavar="ACCOUNT:£AMOUNT", help="uninvested cash in an account (repeatable)")
+    g.add_argument("--fresh", action="store_true", help="replace the sample/current portfolio and accounts (backups kept)")
+    g.add_argument("--target-current", action="store_true", help="use today's weights as the target weights")
+    g.add_argument("--remainder-to-cash", action="store_true", help="assign any unallocated % to the cash reserve sleeve")
+    g.add_argument("--whole-shares", action="store_true", help="the buy planner uses whole shares only")
+    g.add_argument("--no-verify", action="store_true", help="skip live ticker validation (offline use)")
     a = ap.parse_args(argv)
     ans: dict[str, Any] = {}
     for src, dst in (("level", "level"), ("remaining", "remaining"), ("lisa_used", "lisa_used"), ("account", "account"), ("monthly", "monthly"),
@@ -303,10 +764,24 @@ def main(argv: Sequence[str] | None = None, *, root: Path | None = None, input_f
             ans[dst] = getattr(a, src)
     if a.fresh_portfolio:
         ans["fresh_portfolio"] = "y"
+    root = root or Path(__file__).resolve().parent
+    interactive = not a.non_interactive
     try:
-        run_wizard(root or Path(__file__).resolve().parent, answers=ans, interactive=not a.non_interactive,
-                   input_fn=input_fn, getpass_fn=getpass_fn, out=out)
-    except (WizardError, ConfigError) as exc:
+        bans = builder_answers(a)
+        built = None
+        if bans is not None:                                        # scripted portfolio: build first so later steps see the new accounts
+            built = run_portfolio_builder(root, answers=bans, interactive=False, out=out, mi=market)
+        elif interactive:
+            ensure_personal_files(root)
+            cfg0 = load_config(root / "config.yaml")
+            sample = _is_sample(root, cfg0)
+            yes = input_fn(f"\nEnter your own holdings now (ISA / Lifetime ISA / GIA, live-checked tickers)? [{'Y/n' if sample else 'y/N'}]: ").strip().lower()
+            if yes in ("y", "yes") or (yes == "" and sample):
+                built = run_portfolio_builder(root, interactive=True, input_fn=input_fn, out=out, mi=market)
+        if built is not None and built.holdings:
+            ans.setdefault("fresh_portfolio", "n")                  # never wipe holdings the user just entered
+        run_wizard(root, answers=ans, interactive=interactive, input_fn=input_fn, getpass_fn=getpass_fn, out=out)
+    except (WizardError, ConfigError, BuilderError) as exc:
         print(f"setup failed: {exc}", file=sys.stderr)
         return 1
     except (KeyboardInterrupt, EOFError):

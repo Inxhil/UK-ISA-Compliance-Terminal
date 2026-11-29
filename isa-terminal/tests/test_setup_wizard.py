@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from conftest import EXAMPLE_CONFIG, build_project
 import setup_isa as W
 from engine.config import load_config
 from engine.isa_engine import LONDON, AccountSpec, compute_isa_status, parse_ledger_csv
@@ -19,9 +20,7 @@ TD, FH = "td0123456789abcdefABCDEF012345", "fh0123456789abcdefABCDEF0123456789ab
 
 @pytest.fixture
 def proj(tmp_path):
-    for f in ("config.yaml", "handbook.md"):
-        shutil.copy(ROOT / f, tmp_path / f)
-    shutil.copytree(ROOT / "data", tmp_path / "data", ignore=shutil.ignore_patterns("samples"))
+    build_project(tmp_path)
     return tmp_path
 
 
@@ -198,7 +197,7 @@ def test_ctrl_c_cancels_cleanly_without_a_traceback(proj, capsys):
 
 
 def test_wizard_never_writes_into_the_real_project(proj):
-    real = {p: p.stat().st_mtime for p in (ROOT / "config.yaml", ROOT / "data" / "holdings.csv", ROOT / "data" / "contributions.csv")}
+    real = {p: p.stat().st_mtime for p in (ROOT / "config.example.yaml", ROOT / "data" / "holdings.example.csv", ROOT / "data" / "contributions.example.csv")}
     run(proj, typed=["1", "100", "", "", "y", "100"], hidden=[TD, ""])
     real_env = ROOT / ".env"                      # git-ignored, so absent on a fresh checkout / unzip
     leaked = real_env.exists() and "td0123456789" in real_env.read_text()

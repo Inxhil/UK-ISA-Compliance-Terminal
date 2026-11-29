@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from conftest import EXAMPLE_CONFIG, build_project
 from engine.desk import Desk
 from engine.isa_engine import LONDON
 
@@ -15,9 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 @pytest.fixture(scope="module")
 def project(tmp_path_factory):
     d = tmp_path_factory.mktemp("proj")
-    for f in ("config.yaml", "handbook.md"):
-        shutil.copy(ROOT / f, d / f)
-    shutil.copytree(ROOT / "data", d / "data", ignore=shutil.ignore_patterns("samples"))
+    build_project(d)
     return d
 
 

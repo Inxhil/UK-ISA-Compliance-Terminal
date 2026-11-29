@@ -28,3 +28,13 @@ env/
 .idea/
 .DS_Store
 Thumbs.db
+
+# --- Personal files (v0.3): yours, never committed; the fictional *.example.* copies ARE committed ---
+config.yaml
+**/data/holdings.csv
+**/data/contributions.csv
+**/data/trades.csv
+**/data/journal.csv
+!config.example.yaml
+!**/data/*.example.csv
+*.corrupt-*

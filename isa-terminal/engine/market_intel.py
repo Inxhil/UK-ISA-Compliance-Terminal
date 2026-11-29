@@ -16,6 +16,7 @@ import contextlib
 import logging
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -23,6 +24,8 @@ from typing import Any, Callable, Mapping, Sequence
 
 import pandas as pd
 
+from engine.barstore import BarStore, merge_topup
+from engine.breaker import BreakerBoard, BreakerInfo, GuardedProvider
 from engine.cache import DiskCache
 from engine.currency import fx_symbol, normalise_price, price_to_gbp, split_currency
 from engine.demo_data import DemoProvider
@@ -113,11 +116,36 @@ class DataStatus:
     breaker_open: bool = False
     mode: str = "auto"
     sources: tuple[str, ...] = ()      # providers that supplied data this cycle, e.g. ('TD', 'FH', 'YF')
+    feed: str = "LIVE"                 # LIVE | COOLDOWN | FALLBACK | DEMO | OFFLINE  (about the data FEED, never the portfolio)
+    cooldowns: tuple = ()              # open circuit breakers: BreakerInfo(name, state, seconds_left, reason)
+
+    @property
+    def feed_badge(self) -> str:
+        """``FEED: COOLDOWN 4:32 (TD)`` — the status-ribbon badge. A feed problem is shown here and nowhere in the portfolio score."""
+        extra = ""
+        if self.feed == "COOLDOWN" and self.cooldowns:
+            c = min(self.cooldowns, key=lambda i: i.seconds_left)
+            extra = f" {c.clock} ({'/'.join(sorted({i.name for i in self.cooldowns}))})"
+        return f"FEED: {self.feed}{extra}"
 
     @property
     def badge(self) -> str:
         """``LIVE · TD + FH + YF`` — the label shown in the status bar."""
         return self.label + (" · " + " + ".join(self.sources) if self.sources else "")
+
+
+def feed_state(label: str, cooldowns: Sequence, fallbacks: int) -> str:
+    """Which badge to show. DEMO always wins (demo data must never look live); then an active cooldown (it explains
+    everything else); then 'nothing served'; then 'served from a fallback / stale cache'; else LIVE."""
+    if label == "DEMO":
+        return "DEMO"
+    if cooldowns:
+        return "COOLDOWN"
+    if label == "OFFLINE":
+        return "OFFLINE"
+    if label == "STALE" or fallbacks:
+        return "FALLBACK"
+    return "LIVE"
 
 
 # =============================================================================================
@@ -345,6 +373,8 @@ class MarketIntel:
         if mode not in ("auto", "live", "demo"):
             raise ValueError("mode must be auto | live | demo")
         self.cache = DiskCache(cache_dir)
+        self.bars = BarStore(Path(cache_dir) / "bars.sqlite3", clock=clock)
+        self.breakers = BreakerBoard(Path(cache_dir) / "breakers.json", clock=clock)
         self.ttl = {**DEFAULT_TTL, **(ttl or {})}
         self.mode = mode
         self.price_units = dict(price_units or {})
@@ -360,6 +390,7 @@ class MarketIntel:
         self._errors: list[str] = []
         self._cycle: set[str] = set()
         self._demo_active = False          # True only when the whole feed is down (quotes fell back to demo)
+        self._tl = threading.local()       # per-thread: an instant-paint pass (disk only, no network, no demo) never leaks into a live worker
         self._last_live: datetime | None = None
         self._lock = threading.RLock()
 
@@ -369,9 +400,9 @@ class MarketIntel:
         if self._live is None:
             if self._td_key or self._finnhub_key:        # v0.2 provider chain; no keys => plain yfinance (v0.1 behaviour)
                 from engine.providers import build_chain
-                self._live = build_chain(self._live_factory_dir, td_key=self._td_key, finnhub_key=self._finnhub_key)
+                self._live = build_chain(self._live_factory_dir, td_key=self._td_key, finnhub_key=self._finnhub_key, breakers=self.breakers)
             else:
-                self._live = LiveProvider(self._live_factory_dir)
+                self._live = GuardedProvider(LiveProvider(self._live_factory_dir), self.breakers.get("YF"), DataUnavailable)
         return self._live
 
     def _err(self, msg: str) -> None:
@@ -381,8 +412,28 @@ class MarketIntel:
     def breaker_open(self) -> bool:
         return self._clock() < self._breaker_until
 
+    @property
+    def _cache_only(self) -> bool:
+        return getattr(self._tl, "cache_only", False)
+
+    @_cache_only.setter
+    def _cache_only(self, v: bool) -> None:
+        self._tl.cache_only = v
+
+    @contextmanager
+    def cache_only(self):
+        """Within this block nothing touches the network and nothing falls back to DEMO: values come from the disk cache / bar
+        store (stale if need be) or are simply absent. Used to paint the last-known screen instantly while the live refresh runs."""
+        prev, self._cache_only = self._cache_only, True
+        try:
+            yield self
+        finally:
+            self._cache_only = prev
+
     def _live_call(self, fn: Callable[[], Any], *, critical: bool, what: str) -> Any:
         """Run a live provider call. Critical failures feed the circuit breaker; soft ones don't."""
+        if self._cache_only:
+            raise DataUnavailable("cache-only pass")
         if self.mode == "demo":
             raise DataUnavailable("demo mode")
         if self.breaker_open():
@@ -449,6 +500,9 @@ class MarketIntel:
         used = getattr(self._live, "used", None)
         if used is not None:
             used.clear()
+        reset = getattr(self._live, "reset_cycle", None)
+        if callable(reset):
+            reset()
 
     def _note_source(self, name: str | None) -> None:
         if name:
@@ -460,7 +514,12 @@ class MarketIntel:
         used = set(self._sources) | set(getattr(self._live, "used", ()) or ())
         sources = () if label == "DEMO" else tuple(x for x in SOURCE_ORDER if x in used)
         errs = list(self._errors) + [f"{x}" for x in (getattr(self._live, "log", None) or [])[-2:]]
-        return DataStatus(label, self._last_live, errs[-6:], self.breaker_open(), self.mode, sources)
+        cool = list(self.breakers.open_breakers())
+        if self.breaker_open():                                   # the feed-wide breaker (repeated critical failures)
+            cool.append(BreakerInfo("FEED", "OPEN", max(0.0, self._breaker_until - self._clock()), "errors"))
+        fallbacks = len(getattr(self._live, "fallbacks", None) or ())
+        return DataStatus(label, self._last_live, errs[-6:], self.breaker_open(), self.mode, sources,
+                          feed_state(label, cool, fallbacks), tuple(cool))
 
     # -- metadata ----------------------------------------------------------------------------
     def meta(self, ticker: str, demo_ok: bool | None = None) -> dict:
@@ -513,7 +572,7 @@ class MarketIntel:
                     self._note_source(stale[s].provider)
         still = [s for s in symbols if s not in res]
         # DEMO only when the *whole* feed is down: never splice a demo rate/price into otherwise-live data
-        if still and (self.mode == "demo" or (self.mode == "auto" and not res)):
+        if still and (self.mode == "demo" or (self.mode == "auto" and not res and not self._cache_only)):
             for s, rq in self._demo.closes(still).items():
                 res[s] = (rq, "demo")
         for _, src in res.values():
@@ -569,9 +628,84 @@ class MarketIntel:
         return {c: raw[s][0].last for c, s in syms.items() if s in raw}
 
     # -- history -----------------------------------------------------------------------------
+    def prefetch_history(self, tickers: Sequence[str]) -> int:
+        """Fill the bar store for many tickers with ONE batched request per kind (top-up vs full). Returns how many were stored.
+
+        Priority = the order given (held positions first); only as many symbols as the provider's credit budget allows are
+        sent. Anything not stored here is simply fetched later, ticker by ticker, by ``history()``.
+        """
+        if self.mode == "demo" or not hasattr(self.live, "prefetch_history"):
+            return 0
+        topup, full = [], []
+        for t in tickers:
+            age = self.bars.age_s(t)
+            if age is not None and age <= self.ttl["history"]:
+                continue                                          # already fresh
+            (topup if self.bars.can_topup(t) else full).append(t)
+        stored = 0
+        for group, size in ((topup, 35), (full, 1300)):
+            if not group:
+                continue
+            try:
+                got = self._live_call(lambda g=group, n=size: self.live.prefetch_history(g, n), critical=False, what="history batch")
+            except Exception:                                     # noqa: BLE001 - recorded; per-ticker path will cover / go stale
+                continue
+            for t, df in (got or {}).items():
+                if size == 35:
+                    if merge_topup(self.bars.get(t), df) is None:
+                        continue                                  # split / gap / vendor change: leave it for a full refetch
+                    ok = self.bars.put(t, df, full=False)
+                else:
+                    ok = self.bars.put(t, df, full=True)
+                stored += 1 if ok else 0
+        return stored
+
+    def _fetch_history(self, ticker: str, period: str) -> pd.DataFrame:
+        """Live fetch into the bar store: a one-month top-up when it provably continues the stored series, else a full fetch."""
+        if self.bars.can_topup(ticker):
+            try:
+                stored = self.bars.get(ticker)
+                new = self.live.history(ticker, "1mo")
+                if merge_topup(stored, new) is not None:
+                    self.bars.put(ticker, new, full=False)
+                    got = self.bars.get(ticker)
+                    if got is not None:
+                        return got
+            except Exception:                                        # noqa: BLE001 - fall through to the authoritative full fetch
+                pass
+        df = self.live.history(ticker, period)
+        self.bars.put(ticker, df, full=True)
+        return df
+
+    def _cached_history(self, ticker: str, period: str) -> Fetched:
+        """Same contract as ``_cached`` (fresh -> live -> stale -> demo only if the whole feed is down), backed by SQLite."""
+        if self.mode == "demo":
+            self._cycle.add("demo")
+            return Fetched(self._demo.history(ticker, period), "demo")
+        stored, age = self.bars.get(ticker), self.bars.age_s(ticker)
+        if stored is not None and age is not None and age <= self.ttl["history"]:
+            self._cycle.add("cache")
+            return Fetched(stored, "cache", age)
+        try:
+            val = self._live_call(lambda: self._fetch_history(ticker, period), critical=True, what="hist")
+            self._cycle.add("live")
+            return Fetched(val, "live")
+        except Exception:                                            # noqa: BLE001 - recorded in _live_call
+            pass
+        if stored is not None:
+            self._cycle.add("stale")
+            return Fetched(stored, "stale", age or 0.0)
+        if self.mode == "auto" and self._demo_active:
+            try:
+                v = self._demo.history(ticker, period)
+                self._cycle.add("demo")
+                return Fetched(v, "demo")
+            except Exception:                                        # noqa: BLE001
+                pass
+        return Fetched(None, "none")
+
     def history(self, ticker: str, period: str = "5y") -> HistoryResult | None:
-        f = self._cached(f"hist:{ticker}:{period}", self.ttl["history"], lambda: self.live.history(ticker, period),
-                         lambda: self._demo.history(ticker, period), critical=True)
+        f = self._cached_history(ticker, period)
         if f.value is None or len(f.value) == 0:
             return None
         df = f.value.copy()

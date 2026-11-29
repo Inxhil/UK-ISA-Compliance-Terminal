@@ -43,7 +43,7 @@ def _n(h: str) -> str:
 
 ALIASES: dict[str, dict[str, tuple[str, ...]]] = {
     "t212": {
-        "action": ("action", "type"), "time": ("time", "date", "date time", "datetime"), "isin": ("isin",),
+        "action": ("action", "type"), "time": ("time", "time utc", "date", "date time", "datetime"), "isin": ("isin",),
         "symbol": ("ticker", "symbol", "instrument"), "name": ("name", "instrument name"),
         "qty": ("no of shares", "shares", "quantity", "no shares"),
         "price": ("price share", "price / share", "price per share"),

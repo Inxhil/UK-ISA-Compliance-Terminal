@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from conftest import EXAMPLE_CONFIG
 from engine.analyst_screener import AnalystSnapshot
 from engine.config import HandbookRules, load_config, parse_handbook_rules
 from engine.isa_engine import (LONDON, AccountSpec, GIAPosition, LedgerEntry, D, allowance_pace, compute_isa_status,
@@ -16,7 +17,7 @@ from engine.recommender import (SignalContext, blocked_tickers, generate_signals
 ROOT = Path(__file__).resolve().parent.parent
 PX = {"VWRP.L": 140.0, "VUAG.L": 100.0, "SMT.L": 15.0, "AZN.L": 140.0, "MSFT": 400.0, "NVDA": 120.0, "ISF.L": 10.0, "ULVR.L": 48.0}
 NOW = datetime(2026, 11, 18, 12, 0, tzinfo=LONDON)
-CFG = load_config(ROOT / "config.yaml")
+CFG = load_config(EXAMPLE_CONFIG)
 WATCH = {w.ticker: w for w in CFG.watchlist}
 ACCS = {a.id: AccountSpec(a.id, a.kind, a.flexible, a.broker) for a in CFG.accounts.values()}
 

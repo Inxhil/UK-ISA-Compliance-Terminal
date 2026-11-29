@@ -13,7 +13,9 @@ Quantitative modelling and personal handbook tool only. Not FCA-regulated financ
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 import sys
+import time
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Sequence
@@ -25,7 +27,7 @@ from rich.markdown import Markdown as RichMarkdown
 from rich.style import Style
 from rich.table import Table
 from rich.text import Text
-from textual import on, work
+from textual import events, on, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
@@ -47,17 +49,13 @@ from engine.literacy import (ACTION_PLAIN, LEVEL_LABEL, SEV_PLAIN, allowance_bar
 from engine.market_intel import Quote, TapeItem
 from engine.providers import normalise_user_ticker
 from engine.recommender import Signal, fnum, money
+from engine import charting as chartmod
 from engine.technicals import sma
-
-try:                                           # charts degrade to a text note if textual-plotext is missing
-    from textual_plotext import PlotextPlot
-except ImportError:                            # pragma: no cover
-    PlotextPlot = None                         # type: ignore[assignment,misc]
+from ui_chart import ChartCanvas, skeleton_rows
+from ui_modals import StressScreen, TradeScreen
 
 # ------------------------------------------------------------------------------------------------ palette
-BG, PANEL, BORDER = "#0B0E11", "#0F1318", "#2A313A"
-AMBER, CYAN, UP, DOWN = "#FF9900", "#00E5FF", "#00D26A", "#FF4D4D"
-TEXT, DIM, WHITE = "#D0D6DE", "#6B7683", "#FFFFFF"
+from ui_theme import AMBER, BG, BORDER, CYAN, DIM, DOWN, PANEL, TEXT, UP, WHITE  # noqa: E402 - one palette for the app and its modals
 SEV_STYLE = {"CRITICAL": f"bold {WHITE} on #B3261E", "HIGH": f"bold {DOWN}", "MEDIUM": f"bold {AMBER}", "LOW": CYAN, "INFO": DIM}
 TONE = {"good": f"bold {UP}", "ok": TEXT, "warn": f"bold {AMBER}", "bad": f"bold {DOWN}", "cool": f"bold {CYAN}", "dim": DIM}
 THEME = Theme(name="isa-terminal", primary=AMBER, secondary=CYAN, accent=CYAN, foreground=TEXT, background=BG, surface=BG,
@@ -105,33 +103,11 @@ def link_text(label: str, url: str, action: str, style: str = CYAN) -> Text:
     return Text(label, style=Style.parse(f"underline {style}") + Style(link=url, meta={"@click": action}))
 
 
-# ------------------------------------------------------------------------------------------------ chart prep (pure)
-RANGES = {"1M": (21, "D"), "6M": (126, "W"), "1Y": (252, "W"), "5Y": (1260, "ME")}
-
-
-@dataclass(frozen=True)
-class ChartData:
-    dates: list[str]
-    open: list[float]
-    high: list[float]
-    low: list[float]
-    close: list[float]
-    sma50: list[float | None]
-    sma200: list[float | None]
-    bar: str
-
-
-def prepare_chart(df: pd.DataFrame, range_key: str = "1Y") -> ChartData:
-    """OHLC (+SMA50/200 computed on the full daily series) resampled so there are ~<=110 candles."""
-    n, rule = RANGES.get(range_key, RANGES["1Y"])
-    d = df.dropna(subset=["Close"]).copy()
-    d["SMA50"], d["SMA200"] = sma(d["Close"], 50), sma(d["Close"], 200)
-    d = d.iloc[-n:]
-    if rule != "D":
-        d = d.resample(rule).agg({"Open": "first", "High": "max", "Low": "min", "Close": "last", "SMA50": "last", "SMA200": "last"}).dropna(subset=["Close"])
-    nn = lambda s: [None if pd.isna(x) else float(x) for x in s]
-    return ChartData([i.strftime("%Y-%m-%d") for i in d.index], nn(d["Open"]), nn(d["High"]), nn(d["Low"]), nn(d["Close"]),
-                     nn(d["SMA50"]), nn(d["SMA200"]), {"D": "daily", "W": "weekly", "ME": "monthly"}[rule] + " bars")
+# ------------------------------------------------------------------------------------------------ chart (maths live in engine.charting)
+RANGES = chartmod.RANGE_ORDER                 # 1W · 1M · 6M · 1Y · 5Y
+OVERLAY_PILLS = (("sma50", "SMA50"), ("sma200", "SMA200"), ("ema20", "EMA20"), ("bb", "BB"), ("volume", "Vol"),
+                 ("avg_cost", "Cost"), ("avg5y", "5Y avg"), ("target", "Target"))
+MODE_PILLS = (("candle", "▮ Candle"), ("line", "╱ Line"), ("area", "▟ Area"))
 
 
 def target_range_bar(low: float | None, mean: float | None, high: float | None, price: float | None, width: int = 56) -> Text:
@@ -394,10 +370,22 @@ class StatusBar(Static):
         self.refresh_s = 60
         self.last_ok: datetime | None = None
         self.level = "advanced"
+        self.state_time = time.time()
 
     def level_badge(self) -> Text:
         """Clickable literacy badge: a click (or `l`) cycles Beginner -> Intermediate -> Advanced."""
         return Text(f" ◐ {LEVEL_LABEL[self.level]} ", style=Style.parse(f"bold black on {AMBER}") + Style(meta={"@click": "app.cycle_level"}))
+
+    def feed_text(self, st: DeskState) -> Text:
+        """``FEED: LIVE | COOLDOWN 4:32 (TD) | FALLBACK | DEMO | OFFLINE`` - about the data feed ONLY (never the portfolio score)."""
+        s = st.status
+        colour = {"LIVE": UP, "COOLDOWN": AMBER, "FALLBACK": AMBER, "DEMO": DOWN, "OFFLINE": DOWN}.get(s.feed, DIM)
+        label = f" FEED: {s.feed}"
+        if s.feed == "COOLDOWN" and s.cooldowns:
+            gone = time.time() - self.state_time                     # the countdown keeps ticking between refreshes
+            left = max(0.0, min(i.seconds_left for i in s.cooldowns) - gone)
+            label += f" {int(left) // 60}:{int(left) % 60:02d} ({'/'.join(sorted({i.name for i in s.cooldowns}))})"
+        return Text(label + " ", style=f"bold black on {colour}")
 
     def tick(self) -> None:
         st = self.state
@@ -434,6 +422,11 @@ class StatusBar(Static):
         t.append("\n")
         lbl = st.data_label
         colour = {"LIVE": UP, "STALE": AMBER, "DEMO": DOWN, "OFFLINE": DOWN}.get(lbl, DIM)
+        t.append_text(self.feed_text(st))
+        t.append(" ")
+        if st.config.using_examples:
+            t.append(" SAMPLE DATA ", style=f"bold black on {CYAN}")
+            t.append(" ")
         t.append(" DATA ", style=f"bold black on {colour}")
         t.append(f" [{st.status.badge}] ", style=f"bold {colour}")                # e.g. [LIVE · TD + FH + YF]
         if self.last_ok:
@@ -460,7 +453,11 @@ class HelpScreen(ModalScreen[None]):
                      ("↑ ↓ Enter", "navigate tables · Enter on a watchlist row opens its tear-sheet"), ("r", "refresh now"),
                      ("a", "toggle auto-refresh"), ("l", "cycle experience level: Beginner → Intermediate → Advanced (or click the badge)"),
                      ("/", "search any LSE or US ticker (pane 3), e.g. BARC.L, TSLA, brk.b"),
-                     ("f", "filter: sleeve pills (pane 2) · news filter (pane 5)"), ("t", "cycle chart timeframe 1M · 6M · 1Y · 5Y (pane 3)"),
+                     ("f", "filter: sleeve pills (pane 2) · news filter (pane 5)"), ("t", "cycle chart timeframe 1W · 1M · 6M · 1Y · 5Y (pane 3)"),
+                     ("g · w · v · n", "chart: type (candle/line/area) · weekly candles · volume · % vs benchmark (pane 3)"),
+                     ("← →  (x)", "scrub the crosshair across the chart (x focuses it); hovering with the mouse works too"),
+                     ("s", "Macro Shock Simulator: presets or custom market / sector / GBP-USD shocks vs your handbook"),
+                     ("+", "log a buy, sell, deposit or withdrawal (previewed, atomic, backed up)"),
                      ("o", "sort column (pane 2) · open the selected article (pane 5)"),
                      ("m", "monthly-cash box (pane 1)"), ("c", "Co-Pilot input (pane 4)"), ("Esc", "leave a text box"), ("?", "this help"), ("q", "quit")):
             t.add_row(Text(k, style=f"bold {AMBER}"), Text(d, style=TEXT))
@@ -517,7 +514,12 @@ class ISATerminal(App[None]):
     #ts-head {{ height: 3; padding: 0 1; }}
     #ts-left {{ width: 60%; }}
     #ts-right {{ width: 40%; }}
-    #chart {{ height: 1fr; min-height: 12; }}
+    #chartbox {{ height: 1fr; min-height: 9; }}
+    #xhair {{ height: 1; padding: 0 1; background: #11161C; color: {TEXT}; }}
+    #chart-tools, #chart-overlays {{ height: 1; }}
+    Button.tiny {{ min-width: 6; height: 1; border: none; padding: 0 1; margin-right: 1; background: {PANEL}; color: #8B95A1; }}
+    Button.tiny.on {{ background: {AMBER}; color: {BG}; text-style: bold; }}
+    #chart {{ height: 1fr; min-height: 7; }}
     #analyst {{ height: auto; max-height: 13; }}
     #fund {{ height: auto; }}
     #income {{ height: auto; }}
@@ -549,6 +551,11 @@ class ISATerminal(App[None]):
         Binding("r", "refresh", "Refresh"), Binding("a", "toggle_auto", "Auto"), Binding("slash", "search", "Search"),
         Binding("l", "cycle_level", "Level"), Binding("f", "filter", "Filter"), Binding("t", "timeframe", "Timeframe"),
         Binding("o", "sort_or_open", "Sort/Open"), Binding("m", "focus_cash", "Cash", show=False), Binding("c", "focus_cp", "Co-Pilot", show=False),
+        Binding("g", "chart_mode", "Chart type", show=False), Binding("w", "chart_weekly", "Weekly", show=False),
+        Binding("v", "chart_volume", "Volume", show=False), Binding("n", "chart_norm", "% vs benchmark", show=False),
+        Binding("x", "chart_focus", "Crosshair", show=False), Binding("s", "stress", "Stress test"),
+        Binding("plus,equals_sign", "trade", "Log trade"),
+        Binding("left", "scrub(-1)", "Scrub", show=False), Binding("right", "scrub(1)", "Scrub", show=False),
         Binding("question_mark", "help", "Help"), Binding("q", "quit", "Quit"), Binding("escape", "blur", "Leave box", show=False),
     ]
 
@@ -568,6 +575,12 @@ class ISATerminal(App[None]):
         self._sleeve = "all"
         self._ts_ticker: str | None = None
         self._ts_range = "1Y"
+        self._chart_mode = "candle"
+        self._weekly = False
+        self._normalised = False
+        self._overlays: set[str] = set(chartmod.DEFAULT_OVERLAYS[self.level])
+        self._compact = False
+        self._xhair_prefix = ""
         self._adhoc: dict[str, Adhoc] = {}
         self._sheet_cache: tuple | None = None
         self._sheet_urls: list[str] = []
@@ -618,10 +631,17 @@ class ISATerminal(App[None]):
                 yield Static(id="ts-head")
                 with Horizontal(id="ts-body"):
                     with Vertical(id="ts-left"):
-                        if PlotextPlot is not None:
-                            yield PlotextPlot(id="chart")
-                        else:                                                           # pragma: no cover
-                            yield Static("textual-plotext not installed — chart unavailable", id="chart")
+                        with Vertical(id="chartbox"):
+                            yield Static(id="xhair")
+                            with Horizontal(id="chart-tools"):
+                                for key, label in MODE_PILLS:
+                                    yield Button(label, id=f"cm-{key}", classes="tiny on" if key == "candle" else "tiny")
+                                yield Button("W", id="cw", classes="tiny")
+                                yield Button("% vs benchmark", id="cn", classes="tiny")
+                            with Horizontal(id="chart-overlays"):
+                                for key, label in OVERLAY_PILLS:
+                                    yield Button(label, id=f"co-{key}", classes="tiny")
+                            yield ChartCanvas(id="chart")
                         yield Static(id="analyst", classes="panel")
                         yield Static(id="income", classes="panel")
                     with Vertical(id="ts-right"):
@@ -657,7 +677,7 @@ class ISATerminal(App[None]):
                         with VerticalScroll(id="news-detail-wrap"):
                             yield Static(id="news-detail")
                         yield Button("Open article in browser  ⏎", id="news-open")
-        yield Static(Text(" 1-5 panes · [ ] · r refresh · a auto · l level · f filter · t timeframe · / search · o sort/open · m cash · c co-pilot · ? help · q quit ", style=DIM), id="keys")
+        yield Static(Text(" 1-5 panes · r refresh · l level · t range · g w v n chart · ←→ scrub · s stress · + trade · / search · o sort/open · c co-pilot · ? help · q quit ", style=DIM), id="keys")
         yield Static(Text(DISCLAIMER, style=f"italic {AMBER}"), id="disclaimer")
 
     # ---------------------------------------------------------------- lifecycle
@@ -687,6 +707,9 @@ class ISATerminal(App[None]):
             self.notify(str(exc), severity="error", timeout=15)
         self.query_one("#chat", RichLog).write(Text("Co-Pilot ready — type 'help'. Local & deterministic: it explains the same numbers the Desk shows.", style=DIM))
         self.query_one("#news-detail", Static).update(news_detail(None))
+        shimmer = Text("\n".join(r.plain for r in skeleton_rows(72, 6)), style="#3A4252")      # loading skeletons until the first state lands
+        for wid in ("#strip", "#detail-body"):
+            self.query_one(wid, Static).update(shimmer)
         self.action_refresh()
 
     # ---------------------------------------------------------------- experience level
@@ -695,8 +718,9 @@ class ISATerminal(App[None]):
         adv, beg = lvl == "advanced", lvl == "beginner"
         bar = self.query_one(StatusBar)
         bar.level = lvl
-        self.query_one("#ledger").display = adv
-        self.query_one("#sim").display = adv
+        self._overlays = set(chartmod.DEFAULT_OVERLAYS[lvl])
+        self.desk.level_hint = lvl                                    # the Co-Pilot words its answers for the level shown on screen
+        self._apply_layout()
         self.query_one("#allow-bar").display = beg
         self.query_one("#plan").display = not beg
         self.query_one("#signals-title", Static).update(Text(
@@ -708,14 +732,37 @@ class ISATerminal(App[None]):
         if rerender and self.state:
             self._render_all(self.state)
 
+    def _apply_layout(self) -> None:
+        """Show/hide secondary widgets from the level AND the terminal height, so nothing clips into the footer (< 30 rows)."""
+        adv, beg, compact = self.level == "advanced", self.level == "beginner", self._compact
+        self.query_one("#ledger").display = adv and not compact
+        self.query_one("#sim").display = adv and not compact
+        for wid in ("analyst", "income", "news"):
+            self.query_one(f"#{wid}").display = not compact
+        self.query_one("#chart-overlays").display = not beg and not compact
+        self.query_one("#chart-tools").display = True
+        fund = self.query_one("#fund")                                  # in a short terminal the fundamentals panel fills its slot and scrolls
+        fund.styles.height = "1fr" if compact else "auto"
+        fund.styles.overflow_y = "auto" if compact else "hidden"
+        self._sync_chart_controls()
+
+    def on_resize(self, event: events.Resize) -> None:
+        compact = event.size.height < 30
+        if compact != self._compact:
+            self._compact = compact
+            self._apply_layout()
+
     def action_cycle_level(self) -> None:
         new = next_level(self.level)
         self.level = new
-        try:
-            set_experience_level(self.desk.config_path, new)          # persisted in config.yaml (ui.experience_level)
-            saved = "saved to config.yaml"
-        except (ConfigError, OSError) as exc:
-            saved = f"not saved: {exc}"
+        if self.desk.read_only:
+            saved = "sample mode: not saved — run `python setup_isa.py` to create your own config"
+        else:
+            try:
+                set_experience_level(self.desk.config_path, new)      # persisted in config.yaml (ui.experience_level)
+                saved = "saved to config.yaml"
+            except (ConfigError, OSError) as exc:
+                saved = f"not saved: {exc}"
         self._apply_level()
         self.notify(f"Experience level: {LEVEL_LABEL[new]} ({saved})", timeout=3)
 
@@ -765,6 +812,13 @@ class ISATerminal(App[None]):
             cash = float(self._cash_value) if self._cash_value.strip() else None
         except ValueError:
             cash = None
+        if self.state is None:                                       # first refresh: show the last-known screen at once, from disk only
+            try:
+                first = self.desk.refresh_cached(monthly_cash=cash)
+            except Exception:                                        # noqa: BLE001 - nothing cached / unreadable: just wait for live
+                first = None
+            if first is not None:
+                self.call_from_thread(self._apply, first, True)
         try:
             st = self.desk.refresh(monthly_cash=cash, progress=lambda stage, i, n: self.call_from_thread(self._set_progress, f"{stage} {i}/{n}"))
         except Exception as exc:                                    # noqa: BLE001 - never let a bad file/feed kill the UI
@@ -785,11 +839,18 @@ class ISATerminal(App[None]):
         bar.tick()
         self.notify(f"{type(exc).__name__}: {exc}", severity="error", timeout=12)
 
-    def _apply(self, st: DeskState) -> None:
-        self._refreshing = False
+    def _apply(self, st: DeskState, cached: bool = False) -> None:
+        """Paint a state. ``cached`` = the instant last-known paint; the live refresh is still running and will replace it."""
+        if cached and self.state is not None:
+            return                                                   # the live result already landed: never overwrite it
+        if not cached:
+            self._refreshing = False
         self.state = st
         bar = self.query_one(StatusBar)
-        bar.state, bar.progress, bar.error, bar.last_ok = st, "", "", datetime.now()
+        bar.state, bar.progress, bar.error = st, "", ""
+        bar.state_time = time.time()
+        if not cached:
+            bar.last_ok = datetime.now()
         bar.tick()
         self.query_one(TickerTape).set_items(st.tape, st)
         self._render_all(st)
@@ -805,9 +866,9 @@ class ISATerminal(App[None]):
             self._ts_ticker = opts[0][1]
             with sel.prevent(Select.Changed):
                 sel.value = self._ts_ticker
-        if self._ts_ticker:
+        if self._ts_ticker and not cached:
             self._load_tearsheet(self._ts_ticker)
-        if self.query_one(TabbedContent).active == "newsdesk":
+        if self.query_one(TabbedContent).active == "newsdesk" and not cached:
             self._ensure_news(force=True)
 
     def _render_all(self, st: DeskState) -> None:
@@ -836,7 +897,10 @@ class ISATerminal(App[None]):
         s.append("GAIN " if lvl == "beginner" else "P&L ", style=DIM); s.append_text(pct(pf.pnl_pct)); s.append(f" ({money(pf.pnl_gbp)})  ", style=DIM)
         s.append("CASH ", style=DIM); s.append(f"{money(pf.cash_gbp)} ({pf.cash_weight * 100:.1f}%)  ", style=TEXT)
         s.append("HEALTH ", style=DIM)
-        s.append(f"{h.score:.0f}/100 [{h.grade}]  ", style=f"bold {UP if h.score >= 70 else AMBER if h.score >= 55 else DOWN}")
+        if h.score is None:
+            s.append("n/a  ", style=DIM)
+        else:
+            s.append(f"{h.score:.0f}/100 [{h.grade}]  ", style=f"bold {UP if h.score >= 70 else AMBER if h.score >= 55 else DOWN}")
         if lvl != "beginner":
             s.append("FEES " if lvl == "intermediate" else "OCF ", style=DIM); s.append(f"{fnum(pf.blended_ter_pct, '.2f', '%')}  ", style=TEXT)
             s.append("YIELD ", style=DIM); s.append(f"{fnum(pf.yield_pct, '.2f', '%')}  ", style=TEXT)
@@ -1191,6 +1255,9 @@ class ISATerminal(App[None]):
         a = self._adhoc.get(self._ts_ticker or "")
         if a is None:
             return
+        if self.desk.read_only:
+            self.notify("You're viewing the shipped sample portfolio — run `python setup_isa.py` to create your own config first.", severity="warning", timeout=8)
+            return
         try:
             append_watch_item(self.desk.config_path, a.suggestion)
         except (ConfigError, OSError) as exc:
@@ -1220,11 +1287,24 @@ class ISATerminal(App[None]):
         self._set_range(keys[(keys.index(self._ts_range) + 1) % len(keys)])
 
     # ---------------------------------------------------------------- pane 3: render
-    @work(thread=True, exclusive=True, group="sheet")
     def _load_tearsheet(self, ticker: str) -> None:
+        self.query_one("#chart", ChartCanvas).start_loading()          # shimmer skeleton until the history arrives
+        self._fetch_tearsheet(ticker)
+
+    @work(thread=True, exclusive=True, group="sheet")
+    def _fetch_tearsheet(self, ticker: str) -> None:
         hist = self.desk.mi.history(ticker)
         news = self.desk.mi.news(ticker)
-        self.call_from_thread(self._render_tearsheet, ticker, hist, news)
+        bench, bt = None, ""
+        try:
+            bt = load_config(self.desk.config_path).chart_benchmark
+            if bt == ticker:                                          # comparing a fund with itself says nothing: use the other core ETF
+                bt = "VUAG.L" if ticker == "VWRP.L" else "VWRP.L"
+            if bt:
+                bench = self.desk.mi.history(bt)
+        except ConfigError:
+            bt = ""
+        self.call_from_thread(self._render_tearsheet, ticker, hist, news, bench, bt if bench is not None else "")
 
     def _sheet_data(self, ticker: str):
         st = self.state
@@ -1234,11 +1314,11 @@ class ISATerminal(App[None]):
         watch = st.config.watch(ticker) if st else None
         return snap, quote, watch
 
-    def _render_tearsheet(self, ticker: str, hist, news) -> None:
+    def _render_tearsheet(self, ticker: str, hist, news, bench=None, bench_ticker: str = "") -> None:
         st = self.state
         if st is None or ticker != self._ts_ticker:
             return
-        self._sheet_cache = (ticker, hist, news)
+        self._sheet_cache = (ticker, hist, news, bench, bench_ticker)
         lvl, rules = self.level, st.rules
         s, q, w = self._sheet_data(ticker)
         adhoc = ticker in self._adhoc and w is None
@@ -1261,31 +1341,9 @@ class ISATerminal(App[None]):
         audit = unit_audit(q) if lvl == "advanced" else None
         h.append(f"\n {audit}" if audit else "", style=DIM)
         self.query_one("#ts-head", Static).update(h)
-        # chart
-        chart = self.query_one("#chart")
-        if PlotextPlot is not None and hist is not None and len(hist.df) > 5:
-            cd = prepare_chart(hist.df, self._ts_range)
-            plt = chart.plt
-            plt.clear_figure()
-            plt.date_form("Y-m-d")
-            try:
-                plt.candlestick(cd.dates, {"Open": cd.open, "Close": cd.close, "High": cd.high, "Low": cd.low}, colors=[(0, 210, 106), (255, 77, 77)])
-            except Exception:                                       # noqa: BLE001 - older plotext colour handling
-                plt.candlestick(cd.dates, {"Open": cd.open, "Close": cd.close, "High": cd.high, "Low": cd.low})
-            if lvl != "beginner":
-                for name, series, colour in (("SMA50", cd.sma50, (255, 153, 0)), ("SMA200", cd.sma200, (0, 229, 255))):
-                    pts = [(d, v) for d, v in zip(cd.dates, series) if v is not None]
-                    if len(pts) > 1:
-                        plt.plot([p[0] for p in pts], [p[1] for p in pts], color=colour, label=name, marker="braille")
-            ccy = hist.currency or ""
-            plt.title(f"{ticker}  ·  {self._ts_range}  ·  {cd.bar}  ·  {'index points' if hist.is_non_security else ccy + ' (native)'}"
-                      + (f"  ·  {hist.provider}" if hist.provider and lvl == "advanced" else ""))
-            plt.grid(True, True)
-            chart.refresh()
-        elif PlotextPlot is not None:
-            chart.plt.clear_figure()
-            chart.plt.title(f"{ticker}: no price history available")
-            chart.refresh()
+        # chart (candles / line / area, overlays, crosshair strip, % vs benchmark)
+        pos0 = next((p for p in st.portfolio.positions if p.ticker == ticker), None)
+        self._draw_chart(ticker, hist, bench, bench_ticker, s, q, pos0)
         # analyst, fundamentals, income
         self.query_one("#analyst", Static).update(analyst_view(lvl, s))
         sc = st.scores.get(ticker)
@@ -1339,6 +1397,102 @@ class ISATerminal(App[None]):
         if not r.breaches:
             extra.append("✓ no handbook cap breached\n", style=UP)
         self.query_one("#sim-out", Static).update(Group(g, extra))
+
+    # ---------------------------------------------------------------- chart controls
+    def _draw_chart(self, ticker: str, hist, bench, bench_ticker: str, snap, quote, pos) -> None:
+        canvas = self.query_one("#chart", ChartCanvas)
+        df = hist.df if hist is not None and len(hist.df) > 5 else None
+        refs = chartmod.reference_lines(df, avg_cost_gbp=(pos.avg_cost_gbp if pos and pos.quantity else None), currency=(quote.currency if quote else None),
+                                        fx_rate=(quote.fx_rate if quote else None), target_mean=(snap.target_mean if snap else None))
+        ccy = (hist.currency or "") if hist is not None else ""
+        unit = "index points" if (hist is not None and hist.is_non_security) else (f"{ccy} (native)" if ccy else "native units")
+        prov = f" · {hist.provider}" if hist is not None and hist.provider and self.level == "advanced" else ""
+        self._xhair_prefix = f"{ticker} · {unit}{prov}   │   "
+        canvas.mode, canvas.weekly, canvas.normalised, canvas.overlays = self._chart_mode, self._weekly, self._normalised, set(self._overlays)
+        canvas.range_key, canvas.refs = self._ts_range, refs
+        bdf = bench.df if bench is not None and len(bench.df) > 5 else None
+        canvas.set_data(df, ticker, bench=bdf, bench_label=bench_ticker or "benchmark")
+        self._sync_chart_controls()
+
+    def _sync_chart_controls(self) -> None:
+        for key, _ in MODE_PILLS:
+            self.query_one(f"#cm-{key}", Button).set_class(key == self._chart_mode and not self._normalised, "on")
+        self.query_one("#cw", Button).set_class(self._weekly, "on")
+        self.query_one("#cn", Button).set_class(self._normalised, "on")
+        for key, _ in OVERLAY_PILLS:
+            self.query_one(f"#co-{key}", Button).set_class(key in self._overlays, "on")
+        self.query_one("#xhair", Static).update(Text(self._xhair_prefix + self.query_one("#chart", ChartCanvas).readout(), style=TEXT))
+
+    def _chart_push(self) -> None:
+        c = self.query_one("#chart", ChartCanvas)
+        c.configure(mode=self._chart_mode, weekly=self._weekly, normalised=self._normalised, overlays=set(self._overlays), range_key=self._ts_range)
+        self._sync_chart_controls()
+
+    @on(ChartCanvas.Moved)
+    def _chart_moved(self, _ev: ChartCanvas.Moved) -> None:
+        self.query_one("#xhair", Static).update(Text(self._xhair_prefix + self.query_one("#chart", ChartCanvas).readout(), style=TEXT))
+
+    @on(Button.Pressed, "#chart-tools Button")
+    @on(Button.Pressed, "#chart-overlays Button")
+    def _chart_button(self, ev: Button.Pressed) -> None:
+        bid = ev.button.id or ""
+        if bid.startswith("cm-"):
+            self._chart_mode, self._normalised = bid[3:], False
+        elif bid == "cw":
+            self._weekly = not self._weekly
+        elif bid == "cn":
+            self._normalised = not self._normalised
+        elif bid.startswith("co-"):
+            self._overlays ^= {bid[3:]}
+        self._chart_push()
+
+    def action_chart_mode(self) -> None:
+        modes = chartmod.MODES
+        self._chart_mode, self._normalised = modes[(modes.index(self._chart_mode) + 1) % len(modes)], False
+        self._chart_push()
+
+    def action_chart_weekly(self) -> None:
+        self._weekly = not self._weekly
+        self._chart_push()
+        if self._weekly and self._ts_range not in chartmod.WEEKLY_OK:
+            self.notify("Weekly candles apply to 6M, 1Y and 5Y (a 1W / 1M view is already short).", timeout=4)
+
+    def action_chart_volume(self) -> None:
+        self._overlays ^= {"volume"}
+        self._chart_push()
+
+    def action_chart_norm(self) -> None:
+        self._normalised = not self._normalised
+        self._chart_push()
+
+    def action_chart_focus(self) -> None:
+        self.action_goto("sheet")
+        self.set_timer(0.05, lambda: self.query_one("#chart", ChartCanvas).focus())
+
+    def action_scrub(self, delta: int) -> None:
+        self.query_one("#chart", ChartCanvas).action_scrub(delta)
+
+    def check_action(self, action: str, parameters: tuple) -> bool | None:
+        if action == "scrub":                                         # ←/→ scrub only on the tear-sheet and never steal them from a text box / table
+            try:
+                return self.query_one(TabbedContent).active == "sheet" and not isinstance(self.focused, (Input, Select, DataTable, Markdown))
+            except Exception:                                         # noqa: BLE001 - before the widget tree exists
+                return False
+        return True
+
+    # ---------------------------------------------------------------- modals: stress test + quick trade
+    def action_stress(self) -> None:
+        if self.state is None:
+            self.notify("Still loading — try again in a moment.", timeout=3)
+            return
+        self.push_screen(StressScreen(self.state, self.level))
+
+    def action_trade(self) -> None:
+        if self.state is None:
+            self.notify("Still loading — try again in a moment.", timeout=3)
+            return
+        self.push_screen(TradeScreen(self.state, ticker=self._ts_ticker if self.query_one(TabbedContent).active == "sheet" else None),
+                         lambda done: self.action_refresh() if done else None)
 
     # ---------------------------------------------------------------- pane 4
     def _render_handbook(self, st: DeskState) -> None:
@@ -1532,7 +1686,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--no-auto", action="store_true", help="start with auto-refresh off")
     ap.add_argument("--snapshot", action="store_true", help="print the weekly memo and exit (no UI)")
     ap.add_argument("--level", choices=EXPERIENCE_LEVELS, help="override ui.experience_level for this run")
+    ap.add_argument("--doctor", action="store_true", help="offline health check of config, data files, keys (names only) and git-privacy; exit 1 on a failure")
+    ap.add_argument("--migrate", action="store_true", help="upgrade config.yaml to the current schema (keeps comments; writes a .bak) and exit")
     a = ap.parse_args(argv)
+    if a.doctor:
+        from engine.doctor import main as doctor_main
+        return doctor_main([str(Path(a.config).resolve().parent)] if a.config else None)
+    if a.migrate:
+        from engine.migrate import main as migrate_main
+        return migrate_main([a.config] if a.config else None)
     try:
         desk = Desk(a.config, mode="demo" if a.demo else "live" if a.live else "auto")
     except ConfigError as exc:

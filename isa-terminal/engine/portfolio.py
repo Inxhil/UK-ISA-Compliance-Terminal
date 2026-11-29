@@ -23,7 +23,7 @@ class HoldingRow:
     account: str
     ticker: str
     quantity: float
-    avg_cost_gbp: float
+    avg_cost_gbp: float | None            # None = unknown (allowed in an ISA/LISA, where gains are tax-free; never silently 0)
     as_of: str = ""
     note: str = ""
 
@@ -41,9 +41,16 @@ def load_holdings_csv(path: str | Path, accounts: Mapping[str, AccountCfg] | Non
                 acc = r["account"].strip()
                 if accounts is not None and acc not in accounts:
                     raise ValueError(f"unknown account '{acc}' (known: {sorted(accounts)})")
-                qty, cost = float(r["quantity"]), float(r["avg_cost_gbp"])
-                if qty < 0 or cost < 0:
+                raw_cost = (r.get("avg_cost_gbp") or "").strip()
+                qty = float(r["quantity"])
+                cost = float(raw_cost) if raw_cost else None
+                if qty < 0 or (cost is not None and cost < 0):
                     raise ValueError("quantity and avg_cost_gbp must be >= 0")
+                if cost is None and r["ticker"].strip() != CASH:
+                    kind = accounts[acc].kind if accounts is not None else None
+                    if kind is None or kind == "GIA":                  # unknown account kind: be strict; GIAs need it for CGT
+                        raise ValueError(f"{r['ticker'].strip()}: avg_cost_gbp is required" + (" for a GIA holding (Bed & ISA gains need it)" if kind == "GIA" else
+                                                                                                " (leave it blank only for ISA / LISA holdings)"))
                 rows.append(HoldingRow(acc, r["ticker"].strip(), qty, cost, (r.get("as_of") or "").strip(),
                                        (r.get("note") or "").strip()))
             except (ValueError, KeyError) as exc:
@@ -57,10 +64,10 @@ class Position:
     name: str
     kind: str
     quantity: float
-    avg_cost_gbp: float
+    avg_cost_gbp: float | None
     price_gbp: float | None
     value_gbp: float
-    cost_gbp: float
+    cost_gbp: float | None                 # None = at least one lot has an unknown cost basis
     weight: float
     target_weight: float
     sector: str | None
@@ -70,8 +77,8 @@ class Position:
     valued_at_cost: bool = False
 
     @property
-    def pnl_gbp(self) -> float:
-        return self.value_gbp - self.cost_gbp
+    def pnl_gbp(self) -> float | None:
+        return None if self.cost_gbp is None else self.value_gbp - self.cost_gbp
 
     @property
     def pnl_pct(self) -> float | None:
@@ -96,14 +103,19 @@ class Portfolio:
     effective_n: float                         # 1 / HHI of position weights (diversification)
     gia: tuple[GIAPosition, ...] = ()
     warnings: tuple[str, ...] = ()
+    cost_unknown: tuple[str, ...] = ()          # holdings with no cost basis: excluded from P&L, never counted as zero cost
+
+    @property
+    def invested_with_cost_gbp(self) -> float:
+        return sum(p.value_gbp for p in self.positions if p.cost_gbp is not None)
 
     @property
     def pnl_gbp(self) -> float:
-        return self.invested_gbp - self.cost_gbp
+        return self.invested_with_cost_gbp - self.cost_gbp
 
     @property
     def pnl_pct(self) -> float | None:
-        return (self.invested_gbp / self.cost_gbp - 1) * 100 if self.cost_gbp else None
+        return (self.invested_with_cost_gbp / self.cost_gbp - 1) * 100 if self.cost_gbp else None
 
     @property
     def cash_weight(self) -> float:
@@ -153,7 +165,10 @@ def build_portfolio(holdings: Sequence[HoldingRow], accounts: Mapping[str, Accou
             continue
         a = agg.setdefault(h.ticker, {"qty": 0.0, "cost": 0.0, "acc": {}})
         a["qty"] += h.quantity
-        a["cost"] += h.quantity * h.avg_cost_gbp
+        if h.avg_cost_gbp is None or a["cost"] is None:
+            a["cost"] = None                                   # one unknown lot makes the whole position's cost unknown
+        else:
+            a["cost"] += h.quantity * h.avg_cost_gbp
         a["acc"][h.account] = a["acc"].get(h.account, 0.0) + h.quantity
 
     rows: list[tuple] = []
@@ -161,9 +176,12 @@ def build_portfolio(holdings: Sequence[HoldingRow], accounts: Mapping[str, Accou
         q = quotes.get(t)
         px = q.price_gbp if q else None
         at_cost = px is None
-        if at_cost:
+        if at_cost and a["cost"] is not None:
             px = a["cost"] / a["qty"] if a["qty"] else 0.0
             warnings.append(f"{t}: no GBP price — valued at cost")
+        elif at_cost:
+            px = 0.0                                           # no price AND no cost basis: nothing honest to value it at
+            warnings.append(f"{t}: no GBP price and no cost basis — left out of the value until a price arrives")
         rows.append((t, a, px, a["qty"] * px, at_cost))
     invested = sum(r[3] for r in rows)
     total = invested + cash
@@ -180,7 +198,8 @@ def build_portfolio(holdings: Sequence[HoldingRow], accounts: Mapping[str, Accou
         yld = s.dividend_yield_pct if s else (w.yield_override_pct if w else None)
         positions.append(Position(
             ticker=t, name=(w.name if w else None) or (s.name if s else t), kind=(w.kind if w else "stock"),
-            quantity=a["qty"], avg_cost_gbp=a["cost"] / a["qty"] if a["qty"] else 0.0, price_gbp=px, value_gbp=val,
+            quantity=a["qty"], avg_cost_gbp=(None if a["cost"] is None else (a["cost"] / a["qty"] if a["qty"] else 0.0)),
+            price_gbp=(None if (at_cost and a["cost"] is None) else px), value_gbp=val,
             cost_gbp=a["cost"], weight=val / total if total else 0.0,
             target_weight=(w.target_weight_pct / 100.0 if w else 0.0), sector=(w.sector if w else None) or (s.sector if s else None),
             ter_pct=ter, yield_pct=yld, accounts=dict(a["acc"]), valued_at_cost=at_cost))
@@ -216,7 +235,8 @@ def build_portfolio(holdings: Sequence[HoldingRow], accounts: Mapping[str, Accou
     hhi = sum(p.weight ** 2 for p in positions)
     return Portfolio(
         positions=tuple(positions), cash_gbp=cash, total_gbp=total, invested_gbp=invested,
-        cost_gbp=sum(p.cost_gbp for p in positions),
+        cost_gbp=sum(p.cost_gbp for p in positions if p.cost_gbp is not None),
+        cost_unknown=tuple(p.ticker for p in positions if p.cost_gbp is None),
         sector_exposure=dict(sorted(sector_x.items(), key=lambda kv: -kv[1])),
         blended_ter_pct=(ter_num / ter_known) if ter_known else None,
         yield_pct=(yld_num / yld_known) if yld_known else None,

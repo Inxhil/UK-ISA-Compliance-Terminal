@@ -14,10 +14,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Mapping, Sequence
 
 from engine.analyst_screener import AnalystSnapshot
-from engine.config import AppConfig, HandbookRules, WatchItem
+from engine.config import AppConfig, DrawdownTier, HandbookRules, WatchItem
+from engine.freshness import stale_funds
 from engine.isa_engine import BedISAPlan, Countdown, ISAStatus, Pace
 from engine.portfolio import Portfolio, Position
 
@@ -445,6 +447,20 @@ def _ticker_signals(c: SignalContext, pos: Position) -> list[Signal]:
     return out
 
 
+
+def drawdown_deployment(dd_pct: float, reserve_gbp: float, tiers: Sequence[DrawdownTier]) -> tuple[tuple[DrawdownTier, ...], float, Decimal]:
+    """R-DD-01 arithmetic, shared by the live signal and the Macro Shock Simulator.
+
+    ``dd_pct`` is a positive drawdown from the reference's trailing 52-week high. Returns the tiers hit (cumulative: a -20%
+    drawdown has hit the -10% tier too), the cumulative share of the reserve they release (%), and that share in pence-exact
+    GBP (``Decimal``).
+    """
+    hit = tuple(t for t in tiers if dd_pct >= t.drop_pct)
+    cum = float(sum(t.deploy_pct_of_reserve for t in hit))
+    amt = (Decimal(str(round(float(reserve_gbp), 2))) * Decimal(str(cum)) / Decimal(100)).quantize(Decimal("0.01"), ROUND_HALF_UP)
+    return hit, cum, amt
+
+
 def _portfolio_signals(c: SignalContext) -> list[Signal]:
     out: list[Signal] = []
     pf, r = c.portfolio, c.rules
@@ -452,17 +468,17 @@ def _portfolio_signals(c: SignalContext) -> list[Signal]:
     ref = c.snaps.get(r.drawdown.reference_ticker)
     if ref and ref.drawdown_52w_pct is not None and pf.cash_gbp > 0:
         dd = -ref.drawdown_52w_pct
-        hit = [t for t in r.drawdown.tiers if dd >= t.drop_pct]
+        hit, cum, amt_d = drawdown_deployment(dd, pf.cash_gbp, r.drawdown.tiers)
         if hit:
-            cum = sum(t.deploy_pct_of_reserve for t in hit)
             tier = len(hit)
-            amt = pf.cash_gbp * cum / 100
+            amt = float(amt_d)
+            tol = r.risk.max_drawdown_pct
             out.append(_sig("DD:RESERVE", "DEPLOY RESERVE", f"{r.drawdown.reference_ticker} −{dd:.1f}% From 52W High: Tier {tier} "
                             f"(Deploy {cum:.0f}% of Cash)", ("MEDIUM", "HIGH", "CRITICAL")[min(tier, 3) - 1],
                             rationale=[f"{r.drawdown.reference_ticker} is {dd:.1f}% below its trailing 52-week high; tier {tier} threshold −{hit[-1].drop_pct:.0f}%.",
                                        f"Cumulative reserve to deploy: {cum:.0f}% of {money(pf.cash_gbp)} = {money(amt)}, into core underweights first (handbook §9).",
                                        "Tranche over ≥ 2 weeks unless RSI(14) < 30. Do not sell to raise cash.",
-                                       f"Sanity check: is this within my −35% tolerance? (§2)"],
+                                       (f"Sanity check: is this within my −{tol:.0f}% tolerance? (§2)" if tol else "Sanity check: re-read the risk tolerance in handbook §2.")],
                             rules=["R-DD-01"], gbp=amt, side="BUY", drawdown_pct=dd))
     # R-CSH-01 cash drag
     if pf.cash_weight * 100 > r.cash.max_cash_drag_pct:
@@ -470,6 +486,18 @@ def _portfolio_signals(c: SignalContext) -> list[Signal]:
                         rationale=[f"Cash is {money(pf.cash_gbp)} ({pf.cash_weight * 100:.1f}% of the ISA) vs a {r.cash.reserve_target_pct:.0f}% target.",
                                    "Use this month's Buy Plan to put the excess to work."], rules=["R-CSH-01"], gbp=pf.cash_gbp - pf.total_gbp * r.cash.reserve_target_pct / 100,
                         side="BUY"))
+    # R-DAT-01: hand-maintained fund data (sector look-through, USD exposure, TER) should be re-checked periodically
+    held_funds = [p.ticker for p in pf.positions if p.value_gbp > 0]
+    stale = stale_funds(c.config, held_funds, c.now.date(), r.freshness.max_age_days)
+    if stale:
+        dated = [x.age_days for x in stale if x.age_days is not None]
+        head = (f"Fund Data Up To {max(dated)} Days Old For {len(stale)} Holding{'s' if len(stale) != 1 else ''} (Limit {r.freshness.max_age_days})"
+                if dated else f"Fund Data Has No Refresh Date For {len(stale)} Holding{'s' if len(stale) != 1 else ''}")
+        out.append(_sig("DATA:FACTSHEET", "DATA NOTICE", head, "LOW",
+                        rationale=[x.describe(r.freshness.max_age_days) for x in stale] +
+                                  ["Sector look-through, USD exposure and fees in config.yaml are hand-maintained; the sector-cap signals and the "
+                                   "Macro Shock Simulator rely on them. Re-check each fund's factsheet and update factsheet_as_of."],
+                        rules=["R-DAT-01"], stale=[x.ticker for x in stale]))
     # data quality
     if c.data_label == "DEMO":
         out.append(_sig("DATA:DEMO", "DATA WARNING", "Running on DEMO data — signals are NOT actionable", "HIGH",

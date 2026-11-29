@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from conftest import EXAMPLE_CONFIG
 from engine.config import SLEEVES, ConfigError, load_config
 from engine.config_edit import (append_watch_item, set_experience_level, set_mapping_value, set_monthly_contribution,
                                 suggest_watch_item)
@@ -13,12 +14,12 @@ ROOT = Path(__file__).resolve().parent.parent
 @pytest.fixture
 def cfgfile(tmp_path):
     p = tmp_path / "config.yaml"
-    shutil.copy(ROOT / "config.yaml", p)
+    shutil.copy(EXAMPLE_CONFIG, p)
     return p
 
 
 def test_real_config_is_the_20_ticker_universe_with_the_requested_sleeves():
-    c = load_config(ROOT / "config.yaml")
+    c = load_config(EXAMPLE_CONFIG)
     by = {}
     for w in c.watchlist:
         by.setdefault(w.sleeve, []).append(w.ticker)

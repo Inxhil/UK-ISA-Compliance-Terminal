@@ -77,8 +77,21 @@ class Desk:
                                     finnhub_key=os.environ.get("FINNHUB_API_KEY") or None,
                                     td_key=os.environ.get("TWELVEDATA_API_KEY") or None)
         self.last: DeskState | None = None
+        self.read_only = bool(cfg.using_examples)          # sample data in use: nothing may be written back into the shipped examples
 
     # ------------------------------------------------------------------------------------------
+    def refresh_cached(self, monthly_cash: float | None = None) -> DeskState | None:
+        """The last-known state from disk only (no network, no demo data), for an instant first paint.
+
+        Returns ``None`` when the cache holds no usable GBP price (nothing honest to show yet). The state's data label says
+        STALE when the values are older than their TTL, so it can never pass for fresh; the live refresh replaces it."""
+        if self.mode == "demo":
+            return None
+        with self.mi.cache_only():
+            st = self.refresh(monthly_cash)
+        priced = [q for q in st.quotes.values() if q.price_gbp is not None and q.source in ("cache", "stale")]
+        return st if priced else None
+
     def refresh(self, monthly_cash: float | None = None, progress: Progress | None = None) -> DeskState:
         errors: list[str] = []
         cfg = load_config(self.config_path)
@@ -105,6 +118,7 @@ class Desk:
         if progress:
             progress("quotes", 0, len(screen))
         quotes = self.mi.quotes(screen)
+        self.mi.prefetch_history(screen)            # one batched request instead of one per ticker (rate-limit friendly)
         watch = {w.ticker: w for w in cfg.watchlist}
         screener = AnalystScreener(self.mi, rules, watch)
         snaps = screener.screen_all(screen, quotes, progress=(lambda i, n, t: progress(f"screen {t}", i, n)) if progress else None)

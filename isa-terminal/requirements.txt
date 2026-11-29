@@ -6,10 +6,9 @@ PyYAML>=6.0
 requests>=2.31
 tzdata>=2024.1        # IANA tz database (needed on Windows for Europe/London)
 
-# Terminal UI
+# Terminal UI (charts are drawn by engine/charting.py + ui_chart.py: no plotting library needed)
 textual>=0.80
-textual-plotext>=1.0  # candlestick / SMA charts inside Textual
-plotext>=5.3
+rich>=13.0
 
 # Tests
 pytest>=8.0

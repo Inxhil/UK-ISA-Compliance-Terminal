@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+from conftest import EXAMPLE_CONFIG
 from engine.analyst_screener import AnalystSnapshot
 from engine.config import ConfigError, load_config
 from engine.market_intel import Quote
@@ -17,7 +18,7 @@ def q(t, px):
 
 @pytest.fixture(scope="module")
 def cfg():
-    return load_config(ROOT / "config.yaml")
+    return load_config(EXAMPLE_CONFIG)
 
 
 @pytest.fixture

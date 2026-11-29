@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from conftest import EXAMPLE_CONFIG
 from engine.broker_import import (BrokerImportError, ImportResult, append_ledger, detect_broker, main, names_match,
                                   parse_date, parse_file, parse_hargreaves, parse_money, parse_trading212,
                                   parse_vanguard, to_holdings, to_ledger, unit_from_header, write_holdings)
@@ -12,7 +13,7 @@ from engine.portfolio import HoldingRow
 
 ROOT = Path(__file__).resolve().parent.parent
 S = ROOT / "data" / "samples"
-WATCH = load_config(ROOT / "config.yaml").watchlist
+WATCH = load_config(EXAMPLE_CONFIG).watchlist
 
 
 # ------------------------------------------------------------------ primitives
@@ -184,19 +185,19 @@ def test_append_ledger_dedups(tmp_path):
 
 def test_cli_is_dry_run_by_default_and_never_writes(tmp_path, capsys):
     cfgp = tmp_path / "config.yaml"
-    cfgp.write_text((ROOT / "config.yaml").read_text())
+    cfgp.write_text(EXAMPLE_CONFIG.read_text())
     (tmp_path / "data").mkdir()
-    before = {n: (ROOT / "data" / n).read_text() for n in ("holdings.csv", "contributions.csv")}
+    before = {n: (ROOT / "data" / f"{Path(n).stem}.example.csv").read_text() for n in ("holdings.csv", "contributions.csv")}
     rc = main([str(S / "t212_history_sample.csv"), "--account", "T212_ISA", "--config", str(cfgp)])
     out = capsys.readouterr().out
     assert rc == 0 and "dry run" in out and "VWRP.L" in out and "FULL history" in out
     assert not (tmp_path / "data" / "holdings.csv").exists()
-    assert {n: (ROOT / "data" / n).read_text() for n in before} == before
+    assert {n: (ROOT / "data" / f"{Path(n).stem}.example.csv").read_text() for n in before} == before
 
 
 def test_cli_write_and_errors(tmp_path, capsys):
     cfgp = tmp_path / "config.yaml"
-    cfgp.write_text((ROOT / "config.yaml").read_text())
+    cfgp.write_text(EXAMPLE_CONFIG.read_text())
     (tmp_path / "data").mkdir()
     assert main([str(S / "hl_transactions_sample.csv"), "--account", "HL_ISA", "--config", str(cfgp), "--write"]) == 0
     assert "SMT.L" in (tmp_path / "data" / "holdings.csv").read_text()
@@ -205,3 +206,15 @@ def test_cli_write_and_errors(tmp_path, capsys):
     bad.write_text("x,y\n1,2\n")
     assert main([str(bad), "--account", "HL_ISA", "--config", str(cfgp)]) == 1
     assert "IMPORT FAILED" in capsys.readouterr().err
+
+
+def test_trading212_header_variant_time_utc_is_recognised(tmp_path):
+    """Regression: a real T212 export labelled the column 'Time (UTC)' and the (loud) parser refused it."""
+    src = (S / "t212_history_sample.csv").read_text(encoding="utf-8")
+    first, rest = src.split("\n", 1)
+    assert first.startswith("Action,Time,")
+    p = tmp_path / "t212_utc.csv"
+    p.write_text(first.replace("Action,Time,", "Action,Time (UTC),", 1) + "\n" + rest, encoding="utf-8")
+    base = parse_trading212(S / "t212_history_sample.csv", "T212_ISA", WATCH)
+    res = parse_trading212(p, "T212_ISA", WATCH)
+    assert [(x.date, x.kind, x.ticker, x.quantity) for x in res.txns] == [(x.date, x.kind, x.ticker, x.quantity) for x in base.txns] and len(res.txns) == 9

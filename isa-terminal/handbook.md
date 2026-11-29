@@ -57,6 +57,10 @@ scoring:                        # composite conviction score weights (renormalis
   momentum: 15
   allocation: 20
   quality: 10
+risk:                           # §2 — keep in sync with the Risk-tolerance table below (used by the Macro Shock Simulator)
+  max_drawdown_pct: 35          # portfolio drawdown I can sit through without selling (35 means -35%)
+freshness:                      # hand-maintained fund data (sector look-through, USD exposure, TER) older than this is flagged
+  max_age_days: 120
 ```
 
 ---
@@ -114,6 +118,7 @@ Applied to every holding and watchlist name. A failure raises a **SCREEN FAIL** 
 | **R-RSI-01** | RSI(14) < 30 = oversold (accelerate DCA); > 70 = overbought (stage entries, don't chase) | all | `rsi_*` |
 | **R-TRD-01** | Price > 10% below the 200-day SMA ⇒ CAUTION (don't catch a falling knife: scale in) | all | `caution_below_sma200_pct` |
 | **R-VAL-02** | Price > +40% vs its own 5-year average ⇒ RICH; < −15% ⇒ CHEAP (a *price-based proxy*, not P/E) | all | `rich_/cheap_vs_5y_avg_pct` |
+| **R-DAT-01** | Hand-maintained fund data (sector look-through, USD exposure, TER in `config.yaml`) must have been checked against the factsheet within the limit; older ⇒ a LOW *DATA NOTICE* | held ETFs & trusts | `freshness.max_age_days` |
 
 ## 5. Position & concentration rules
 

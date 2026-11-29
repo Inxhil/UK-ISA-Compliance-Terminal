@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from conftest import EXAMPLE_CONFIG, build_project
 from engine.copilot import CoPilot, explain, llm_prompt, portfolio_health, tax_text, weekly_memo
 from engine.desk import Desk
 from engine.isa_engine import LONDON
@@ -14,9 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 @pytest.fixture(scope="module")
 def env(tmp_path_factory):
     d = tmp_path_factory.mktemp("cp")
-    for f in ("config.yaml", "handbook.md"):
-        shutil.copy(ROOT / f, d / f)
-    shutil.copytree(ROOT / "data", d / "data", ignore=shutil.ignore_patterns("samples"))
+    build_project(d)
     desk = Desk(d / "config.yaml", mode="demo", now_fn=lambda: datetime(2026, 11, 18, 15, 36, tzinfo=LONDON))
     st = desk.refresh()
     return desk, st, CoPilot(desk), d
@@ -25,10 +24,10 @@ def env(tmp_path_factory):
 def test_health_is_bounded_and_explains_drivers(env):
     _, st, _, _ = env
     h = portfolio_health(st)
-    assert 0 <= h.score <= 100 and h.grade in "ABCDE" and len(h.components) == 7
+    assert 0 <= h.score <= 100 and h.grade in "ABCDE" and len(h.components) == 6
     comps = {c.name: c for c in h.components}
     assert comps["Concentration"].score < 100                    # NVDA + Technology breach in the sample
-    assert comps["Data quality"].score == 0                      # demo mode
+    assert "Data quality" not in comps                           # a feed problem is never part of the portfolio score
     assert comps["Cost"].score > 80 and 0 < comps["Allowance pace"].score < 100
 
 

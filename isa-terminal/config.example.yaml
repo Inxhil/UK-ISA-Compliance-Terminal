@@ -1,8 +1,14 @@
 # =============================================================================
+#  SHIPPED EXAMPLE — a fictional sample portfolio so the app runs out of the box.
+#  Your real config.yaml is created from this file by `python setup_isa.py` and is git-ignored.
+#  (Never put real balances in this file: it is the one that gets committed.)
+# =============================================================================
 #  UK ISA Command Centre — configuration
 #  Policy thresholds (caps, upside, OCF…) live in handbook.md §0, NOT here.
 #  This file holds: accounts, watchlist, target weights, per-ticker alerts, UI/cache settings.
 # =============================================================================
+
+schema_version: 3                   # config layout version; engine/migrate.py upgrades older files (keep a backup)
 
 profile:
   monthly_contribution_gbp: 1000      # default for the Buy Plan box in Pane 1
@@ -12,6 +18,8 @@ profile:
 data:
   holdings_csv: data/holdings.csv
   contributions_csv: data/contributions.csv
+  trades_csv: data/trades.csv            # append-only trade ledger (written by the in-app trade modal)
+  journal_csv: data/journal.csv          # one-line reason + handbook rule per decision (handbook §1.7 / §10)
   handbook: handbook.md
   cache_dir: .cache
   reports_dir: reports
@@ -50,6 +58,34 @@ cache_ttl_seconds:
   news: 900
   gilt: 3600
 
+# --- Macro Shock Simulator (press `s`) ---------------------------------------
+# Each preset = a market shock (scaled by each holding's beta) + incremental sector shocks (applied through look-through
+# sector weights) + a GBPUSD move (applied to look-through USD exposure only). All figures are ROUNDED, ILLUSTRATIVE
+# approximations of public index moves, entered from memory — they are not exact and not predictions. Edit freely.
+stress:
+  presets:
+    - id: covid_2020
+      name: "2020 COVID Crash"
+      note: "Feb-Mar 2020 peak-to-trough: global equities about -34% in USD terms; energy and financials fell harder; GBPUSD dropped about 10%."
+      market_pct: -34
+      sectors: {Energy: -25, Financial Services: -10, Real Estate: -10}
+      gbpusd_pct: -10
+    - id: tech_rates_2022
+      name: "2022 Tech & Rate Shock"
+      note: "2022 rate-hike sell-off: global equities about -25% peak-to-trough; technology and communication services fell harder; the dollar rallied."
+      market_pct: -25
+      sectors: {Technology: -10, Communication Services: -15, Real Estate: -8}
+      gbpusd_pct: -15
+    - id: ukmini_2022
+      name: "2022 UK Mini-Budget GBP Drop"
+      note: "Late Sept 2022: sterling fell roughly 8% against the dollar in days, gilt yields jumped, global equities slipped a few percent."
+      market_pct: -5
+      sectors: {Real Estate: -10}
+      gbpusd_pct: -8
+
+chart:
+  benchmark: VWRP.L                   # the series the tear-sheet's normalised (%) mode compares against (VWRP.L or VUAG.L)
+
 # --- Default alert thresholds (per-ticker `alerts:` override these) ----------
 alerts:
   rsi_below: 30
@@ -82,6 +118,8 @@ watchlist:
     isin: IE00BK5BQT80
     broker_symbols: {t212: VWRP, hl: VWRP, vanguard: VWRP}
     look_through: {Technology: 26, Financial Services: 16.5, Consumer Cyclical: 10.5, Industrials: 11, Healthcare: 9, Communication Services: 8, Consumer Defensive: 5, Energy: 3.5, Basic Materials: 3.5, Utilities: 2.5, Real Estate: 2.5}
+    usd_exposure_pct: 62              # look-through share of USD-denominated assets (APPROXIMATE; used by the stress test)
+    factsheet_as_of: 2026-11-18          # when look_through / usd_exposure_pct / ter_pct were last refreshed
     alerts: {price_below: 120}
 
   - ticker: VUAG.L
@@ -95,6 +133,8 @@ watchlist:
     isin: IE00BFMXXD54
     broker_symbols: {t212: VUAG, hl: VUAG, vanguard: VUAG}
     look_through: {Technology: 33, Financial Services: 13, Communication Services: 10.5, Consumer Cyclical: 10, Healthcare: 9, Industrials: 8.5, Consumer Defensive: 5, Energy: 3, Utilities: 2.5, Real Estate: 2, Basic Materials: 2}
+    usd_exposure_pct: 100              # look-through share of USD-denominated assets (APPROXIMATE; used by the stress test)
+    factsheet_as_of: 2026-11-18          # when look_through / usd_exposure_pct / ter_pct were last refreshed
 
   - ticker: SWDA.L
     name: iShares Core MSCI World UCITS ETF (Acc)
@@ -105,6 +145,8 @@ watchlist:
     distribution: acc
     yield_override_pct: 1.5
     look_through: {Technology: 25, Financial Services: 15, Consumer Cyclical: 10.5, Industrials: 11, Healthcare: 11, Communication Services: 7.5, Consumer Defensive: 6, Energy: 4, Basic Materials: 3.5, Utilities: 2.5, Real Estate: 2}
+    usd_exposure_pct: 71              # look-through share of USD-denominated assets (APPROXIMATE; used by the stress test)
+    factsheet_as_of: 2026-11-18          # when look_through / usd_exposure_pct / ter_pct were last refreshed
 
   - ticker: VERG.L
     name: Vanguard FTSE Developed Europe ex UK UCITS ETF (Acc)
@@ -115,6 +157,8 @@ watchlist:
     distribution: acc
     yield_override_pct: 2.8
     look_through: {Financial Services: 19, Industrials: 19, Healthcare: 15, Consumer Cyclical: 10, Consumer Defensive: 8, Technology: 8, Basic Materials: 5, Utilities: 5, Energy: 4, Communication Services: 4, Real Estate: 1}
+    usd_exposure_pct: 0              # look-through share of USD-denominated assets (APPROXIMATE; used by the stress test)
+    factsheet_as_of: 2026-11-18          # when look_through / usd_exposure_pct / ter_pct were last refreshed
 
   - ticker: VFEG.L
     name: Vanguard FTSE Emerging Markets UCITS ETF (Acc)
@@ -125,6 +169,8 @@ watchlist:
     distribution: acc
     yield_override_pct: 2.5
     look_through: {Technology: 25, Financial Services: 22, Consumer Cyclical: 13, Communication Services: 10, Basic Materials: 7, Industrials: 6, Energy: 5, Consumer Defensive: 5, Healthcare: 4, Utilities: 2, Real Estate: 1}
+    usd_exposure_pct: 0              # look-through share of USD-denominated assets (APPROXIMATE; used by the stress test)
+    factsheet_as_of: 2026-11-18          # when look_through / usd_exposure_pct / ter_pct were last refreshed
 
   # ------------------------------------------------------------ UK Blue-Chips & Dividend Income
   - ticker: ISF.L
@@ -136,6 +182,8 @@ watchlist:
     distribution: dist
     isin: IE0005042456
     look_through: {Financial Services: 24, Healthcare: 12, Consumer Defensive: 15, Energy: 11, Industrials: 11, Basic Materials: 8, Consumer Cyclical: 6, Utilities: 4, Technology: 2, Communication Services: 3, Real Estate: 2, Other: 2}
+    usd_exposure_pct: 0              # look-through share of USD-denominated assets (APPROXIMATE; used by the stress test)
+    factsheet_as_of: 2026-11-18          # when look_through / usd_exposure_pct / ter_pct were last refreshed
 
   - ticker: VHYL.L
     name: Vanguard FTSE All-World High Dividend Yield UCITS ETF (Dist)
@@ -145,6 +193,8 @@ watchlist:
     ter_pct: 0.29
     distribution: dist
     look_through: {Financial Services: 21, Healthcare: 11, Technology: 10, Consumer Defensive: 9, Energy: 9, Industrials: 9, Consumer Cyclical: 8, Utilities: 6, Communication Services: 6, Basic Materials: 6, Real Estate: 5}
+    usd_exposure_pct: 40              # look-through share of USD-denominated assets (APPROXIMATE; used by the stress test)
+    factsheet_as_of: 2026-11-18          # when look_through / usd_exposure_pct / ter_pct were last refreshed
 
   - ticker: AZN.L
     name: AstraZeneca PLC
@@ -202,6 +252,8 @@ watchlist:
     broker_symbols: {t212: SMT, hl: SMT, vanguard: SMT}
     aliases: [Scottish Mortgage]
     look_through: {Technology: 28, Consumer Cyclical: 22, Communication Services: 13, Industrials: 12, Healthcare: 10, Financial Services: 10, Other: 5}
+    usd_exposure_pct: 55              # look-through share of USD-denominated assets (APPROXIMATE; used by the stress test)
+    factsheet_as_of: 2026-11-18          # when look_through / usd_exposure_pct / ter_pct were last refreshed
 
   - ticker: FGT.L
     name: Finsbury Growth & Income Trust
@@ -212,6 +264,8 @@ watchlist:
     distribution: dist
     aliases: [Finsbury Growth]
     look_through: {Consumer Defensive: 28, Industrials: 27, Financial Services: 15, Technology: 10, Healthcare: 6, Communication Services: 5, Consumer Cyclical: 4, Other: 5}
+    usd_exposure_pct: 25              # look-through share of USD-denominated assets (APPROXIMATE; used by the stress test)
+    factsheet_as_of: 2026-11-18          # when look_through / usd_exposure_pct / ter_pct were last refreshed
 
   - ticker: JGGI.L
     name: JPMorgan Global Growth & Income Trust
@@ -222,6 +276,8 @@ watchlist:
     distribution: dist
     aliases: [JPMorgan Global Growth]
     look_through: {Technology: 25, Financial Services: 15, Industrials: 12, Healthcare: 10, Consumer Cyclical: 10, Communication Services: 10, Consumer Defensive: 6, Energy: 4, Other: 8}
+    usd_exposure_pct: 55              # look-through share of USD-denominated assets (APPROXIMATE; used by the stress test)
+    factsheet_as_of: 2026-11-18          # when look_through / usd_exposure_pct / ter_pct were last refreshed
 
   # ------------------------------------------------------------ Global Quality & Growth
   - ticker: MSFT

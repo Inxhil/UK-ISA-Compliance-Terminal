@@ -15,7 +15,9 @@ from typing import Sequence
 
 from engine import DISCLAIMER
 from engine.desk import Desk, DeskState
+from engine.literacy import stress_view
 from engine.recommender import Signal, fnum, money
+from engine.stress_test import Scenario, StressInputError, parse_pct, run_stress
 
 HELP = """\
 **Co-Pilot commands** (type naturally — keywords are matched)
@@ -26,6 +28,7 @@ HELP = """\
 - `explain NVDA` — why a ticker is (or isn't) flagged, with the handbook rules
 - `sim VUAG.L 2000` — ISA Impact Simulator: yield / OCF / sector effect of buying £2,000
 - `signals` — top actions;  `risk` — concentration & sector;  `prompt` — export an LLM-ready prompt
+- `stress` — list the macro scenarios;  `stress covid` / `stress -20 gbp -10` — run one against the handbook rules (or press `s`)
 """
 
 
@@ -39,9 +42,12 @@ class HealthComponent:
 
 @dataclass(frozen=True)
 class Health:
-    score: float
+    """``score`` is ``None`` when it cannot be calculated honestly (no holdings, or no prices at all). A data-feed problem is
+    NEVER a component of the score - it is shown separately as the FEED badge - so an API timeout cannot drag it down."""
+    score: float | None
     grade: str
     components: tuple[HealthComponent, ...]
+    note: str = ""
 
     @property
     def drivers(self) -> list[HealthComponent]:
@@ -54,6 +60,13 @@ def _clamp(x: float, lo: float = 0.0, hi: float = 100.0) -> float:
 
 def portfolio_health(st: DeskState) -> Health:
     pf, r, isa = st.portfolio, st.rules, st.isa
+    held = [p for p in pf.positions if p.value_gbp > 0]
+    if not held:
+        return Health(None, "n/a", (), "No holdings yet, so there is nothing to score.")
+    unpriced = [p for p in held if p.valued_at_cost or p.price_gbp is None]
+    if len(unpriced) == len(held):
+        return Health(None, "n/a", (), "No prices are available right now, so health is not scored. That is a data-feed problem, "
+                      "not a portfolio problem; the score returns when prices do.")
     comps: list[HealthComponent] = []
 
     cap_breaches = [s for s in st.signals if s.action == "TRIM WARNING"]
@@ -83,12 +96,10 @@ def portfolio_health(st: DeskState) -> Health:
     cash_gap = abs(pf.cash_weight * 100 - r.cash.reserve_target_pct)
     comps.append(HealthComponent("Cash sleeve", _clamp(100 - 15 * cash_gap), 5, f"{pf.cash_weight * 100:.1f}% vs {r.cash.reserve_target_pct:.0f}% target"))
 
-    dq = {"LIVE": 100.0, "STALE": 50.0, "DEMO": 0.0, "OFFLINE": 0.0}.get(st.data_label, 0.0)
-    comps.append(HealthComponent("Data quality", dq, 5, st.data_label))
-
     total = sum(c.score * c.weight for c in comps) / sum(c.weight for c in comps)
     grade = "A" if total >= 85 else "B" if total >= 70 else "C" if total >= 55 else "D" if total >= 40 else "E"
-    return Health(round(total, 1), grade, tuple(comps))
+    note = f"{len(unpriced)} of {len(held)} holdings are valued at cost (no live price)." if unpriced else ""
+    return Health(round(total, 1), grade, tuple(comps), note)
 
 
 # ---------------------------------------------------------------------------------------------------- text blocks
@@ -154,7 +165,7 @@ def explain(st: DeskState, ticker: str) -> str:
     L = [f"**{t}** — {s.name if s else t}"]
     if p and p.value_gbp:
         L.append(f"- Position {money(p.value_gbp)} ({p.weight * 100:.1f}% of ISA; target {p.target_weight * 100:.0f}%, {p.drift_pp:+.1f}pp); "
-                 f"P&L {money(p.pnl_gbp)} ({fnum(p.pnl_pct, '+.1f', '%')}).")
+                 f"P&L {money(p.pnl_gbp) if p.pnl_gbp is not None else '—'} ({fnum(p.pnl_pct, '+.1f', '%')}).")
     if s:
         L.append(f"- Price {fnum(s.price_gbp, ',.2f')} GBP ({fnum(s.day_change_pct, '+.2f', '%')} today); RSI {fnum(s.rsi14, '.0f')}; trend {s.trend}; "
                  f"SMA50/200 {fnum(s.sma50)}/{fnum(s.sma200)} ({s.currency}).")
@@ -192,14 +203,46 @@ def risk_text(st: DeskState) -> str:
     return "\n".join(L)
 
 
+def stress_text(st: DeskState, query: str, level: str | None = None) -> str:
+    """``stress`` lists presets; ``stress covid`` runs the matching preset; ``stress -20 gbp -10`` runs a custom market / sterling shock.
+    The wording is rule-evaluation only, and follows the experience level the same way the simulator modal does."""
+    cfg = st.config
+    rest = re.sub(r"^(stress|shock|scenario|crash)\s*(test)?\s*", "", query.strip(), flags=re.I).strip()
+    if not rest:
+        names = "\n".join(f"- `{p.id}` — {p.name}: market {p.market_pct:+g}%, GBP/USD {p.gbpusd_pct:+g}%" for p in cfg.stress_presets) or "- (no presets in config.yaml)"
+        return ("**Macro Shock Simulator** — run one with `stress <id or part of the name>`, or `stress -20` (market), `stress -20 gbp -10` "
+                "(market and GBP/USD). Press `s` for the full screen.\n\n" + names)
+    preset = next((p for p in cfg.stress_presets if rest.lower() in p.id.lower() or rest.lower() in p.name.lower()), None)
+    try:
+        if preset is not None:
+            sc = Scenario.from_preset(preset)
+        else:
+            m = re.match(r"^([+\-\u2212]?\d+(?:\.\d+)?)\s*%?(?:\s+(?:gbp|fx|sterling|£)\s*([+\-\u2212]?\d+(?:\.\d+)?)\s*%?)?$", rest, re.I)
+            if not m:
+                return f"I couldn't read `{rest}` as a scenario. Try `stress covid`, `stress -20`, or `stress -20 gbp -10`."
+            sc = Scenario("Custom", parse_pct(m.group(1)), {}, parse_pct(m.group(2)) if m.group(2) else 0.0).validate()
+        res = run_stress(st.portfolio, sc, rules=st.rules, config=cfg, snaps=st.snaps, quotes=st.quotes, today=st.now.date())
+    except StressInputError as exc:
+        return f"✗ {exc}"
+    lines = [f"- {t}" for _, t in stress_view(res, level or cfg.experience_level, st.rules)]
+    banner = ["> ⚠ **DEMO DATA** — synthetic prices and betas; not meaningful."] if st.data_label == "DEMO" else []
+    return "\n".join(["**Macro Shock Simulator**", *banner, *lines])
+
+
 def health_text(st: DeskState) -> str:
     h = portfolio_health(st)
+    pf = st.portfolio
+    if h.score is None:
+        return (f"**Portfolio health: not scored** — {h.note}\n\nValue {money(pf.total_gbp)} (cash {money(pf.cash_gbp)}). "
+                f"Data: **{st.data_label}**.")
     L = [f"**Portfolio health: {h.score:.0f}/100 — grade {h.grade}**", "",
          "| Factor | Score | Weight | Note |", "|---|---:|---:|---|"]
     L += [f"| {c.name} | {c.score:.0f} | {c.weight:.0f} | {c.note} |" for c in h.components]
     L.append("")
-    L.append("Biggest drags: " + "; ".join(f"**{c.name}** ({c.note})" for c in h.drivers if c.score < 100) + ".")
-    pf = st.portfolio
+    drags = [c for c in h.drivers if c.score < 100]
+    L.append("Biggest drags: " + "; ".join(f"**{c.name}** ({c.note})" for c in drags) + "." if drags else "No factor is dragging the score down.")
+    if h.note:
+        L.append(f"\n_{h.note}_")
     L.append(f"\nValue {money(pf.total_gbp)} (invested {money(pf.invested_gbp)} {fnum(pf.pnl_pct, '+.1f', '%')} vs cost; cash {money(pf.cash_gbp)}). "
              f"Data: **{st.data_label}**.")
     return "\n".join(L)
@@ -302,6 +345,8 @@ class CoPilot:
                 L.append(f"- ISA headroom after: {money(r.allowance_after_gbp, 2)}")
             L += [f"- ⚠ {x}" for x in r.breaches] or ["- No handbook cap would be breached."]
             return "\n".join(L)
+        if re.match(r"stress|shock|scenario|crash", low):
+            return stress_text(st, q, getattr(self.desk, "level_hint", None))
         if re.search(r"explain|why|tell me about|what about", low) and tkr:
             return explain(st, tkr)
         if re.search(r"\bprompt|\bllm\b|chatgpt|claude|gpt", low):

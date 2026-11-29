@@ -1,4 +1,4 @@
-# UK Stocks & Shares ISA — Command Centre & Handbook · v0.2
+# UK Stocks & Shares ISA — Command Centre & Handbook · v0.3
 
 A local, dark-mode, Bloomberg-style terminal for managing a UK Stocks & Shares ISA against **your own written handbook**.
 Free data only (Twelve Data / Finnhub free tiers if you add keys, Yahoo Finance always, Bank of England for the gilt yield).
@@ -6,6 +6,7 @@ Nothing leaves your machine except ticker symbols and the search text you type.
 
 > **Quantitative modelling and personal handbook tool only. Not FCA-regulated financial advice.**
 > It turns rules *you* wrote into flags and arithmetic. It does not know your circumstances.
+
 > https://github.com/Inxhil/UK-ISA-Compliance-Terminal/issues/1
 > https://github.com/user-attachments/assets/44ffa516-0d66-45f5-af7a-6cfd05da92ef
 
@@ -17,113 +18,133 @@ Nothing leaves your machine except ticker symbols and the search text you type.
 
 <img width="1919" height="995" alt="DEMO PIC 3" src="https://github.com/user-attachments/assets/9c2ff155-da47-4621-a70a-dcaff6e3ac72" />
 
+*(Screenshots above are from v0.2; v0.3 adds the new chart, simulator and trade modal described below.)*
+
 ```bash
 pip install -r requirements.txt
-python setup_isa.py           # optional first-run wizard: level, remaining allowance, monthly £, API keys
+python setup_isa.py           # first run: enter your holdings (live-checked), level, allowance, monthly £, optional API keys
 python terminal.py            # live data; falls back to clearly-labelled DEMO if offline
 python terminal.py --demo     # synthetic data, no network (good for a first look)
-python terminal.py --level beginner      # override the saved experience level for one run
-python terminal.py --snapshot # print the weekly memo to stdout and exit
-python -m pytest -q           # 400+ offline tests
+python terminal.py --doctor   # offline health check of your files, keys (names only) and git privacy
+python terminal.py --migrate  # upgrade an older config.yaml to the current schema (keeps comments; writes a .bak)
+python -m pytest -q           # 650+ offline tests
 ```
-Needs Python ≥ 3.11 and a terminal ≥ 150×40 (true-colour recommended).
+Needs Python ≥ 3.11 and a terminal ≥ 150×30 (true-colour recommended; below 30 rows secondary panels collapse so nothing clips).
 
-## What's new in v0.2
+**Upgrading from v0.2?** Your `config.yaml` / `data/*.csv` become personal, git-ignored files — back them up before merging; the steps are at the top of [CHANGELOG.md](CHANGELOG.md).
+
+## What's new in v0.3
 
 | | |
 |---|---|
-| **Provider chain** | Twelve Data + Finnhub (free keys) → yfinance → Stooq, with disk caching, a persisted credit budget and a unit-jump tripwire. Status bar shows the active sources: `[LIVE · TD + FH + YF]`. |
-| **Pane 5 — News & Catalysts** | Company + macro headlines with source, relative time, 2–3 sentence summary, ticker badges, and a clickable article link. Filters: *All Portfolio · Selected Ticker · Macro / UK Market*. A compact feed also sits in the Tear-Sheet. |
-| **20-ticker universe** | Core ETFs · UK & Dividend · Investment Trusts · Global Stocks, with category pills in the Watchlist. |
-| **Search any ticker** | Press `/`, type `BARC.L`, `TSLA`, `brk.b` or even `barc` → an on-demand tear-sheet, and one click (**★ Save to watchlist**) writes it to `config.yaml`. |
-| **Experience levels** | `l` (or click the badge in the status bar) cycles **Beginner → Intermediate → Advanced**; persisted in `ui.experience_level`. |
-| **Charts & income** | `1M · 6M · 1Y · 5Y` timeframe toggles and a projected **annual tax-free ISA dividend income** panel. |
-| **`setup_isa.py`** | Guided first-run wizard (hidden prompts for keys; backups before any change). |
+| **Macro Shock Simulator** (`s`) | Deterministic 3-layer stress test: market shock × beta · incremental sector shocks through look-through weights · GBP/USD swing applied to look-through **USD exposure** (so an unhedged GBP-quoted S&P 500 ETF cushions a sterling sell-off). One-click presets (2020 COVID Crash · 2022 Tech & Rate Shock · 2022 UK Mini-Budget GBP Drop) plus custom inputs. Output is a **rule evaluation**: does the loss breach your §2 tolerance, which `R-DD-01` tiers trigger and the exact £ of reserve they release, post-shock drift and `R-CAP` limits. |
+| **New tear-sheet chart** | High-resolution Unicode candles (`▀ ▄ █` bodies, `│` wicks), **Candle / Line / Area**, `1W · 1M · 6M · 1Y · 5Y`, weekly-candle aggregation, overlays (SMA50/200, EMA20, Bollinger, volume, your average cost, 5-year average `R-VAL-02`, mean analyst target `R-UPS-01`) and a **% vs benchmark** mode. Hover or `←`/`→` scrub with a fixed readout strip: `Date │ O/H/L/C │ Period % │ Vol`. |
+| **Quick trade modal** (`+`) | Log a buy, sell, deposit or withdrawal. Previews the exact change first (average cost, cash, allowance used, flexible-ISA credit, GIA realised gain), then writes `holdings.csv`, `contributions.csv`, an append-only `trades.csv` and a one-line-reason `journal.csv` **atomically**, with `.bak` backups. A deposit that would breach the £20,000 / £4,000 limit is a CRITICAL breach that needs an explicit tick — it is never capped silently. |
+| **Setup wizard rebuilt** | A guided portfolio builder: holdings across ISA / LISA / GIA by **share count or £ value**, cost basis optional in an ISA (required in a GIA), **live ticker validation** (`VUAG` → `VUAG.L`, `GBp`/`GBP` scaling shown before saving), a running `Allocated: X% / 100%` total with the remainder offered to the cash sleeve, keys entered hidden and stored owner-only. |
+| **Resilient feed** | Per-provider circuit breakers (HTTP 429 → 5-minute cooldown, persisted across restarts), batched Twelve Data history, a SQLite bar store with verified top-ups, and instant paint of the last-known screen from disk. The status ribbon shows `FEED: LIVE / COOLDOWN m:ss / FALLBACK / DEMO`; **a feed problem never changes your portfolio health score**. |
+| **Privacy by construction** | Your `config.yaml` and `data/*.csv` are git-ignored; only fictional `*.example.*` files are committed. A fresh clone runs on them labelled **SAMPLE DATA** and the app refuses to write into them. |
+| **Housekeeping** | `--doctor`, config schema versions + `--migrate`, fund-data freshness rule `R-DAT-01`, blank (unknown) ISA cost basis, a Trading 212 `Time (UTC)` header fix. |
 
-## The five panes — keys: `1-5`/`F1-F5`, `[` `]`, `r` refresh, `a` auto, `l` level, `f` filter, `t` timeframe, `/` search, `o` sort/open, `m` cash, `c` co-pilot, `Esc` leave a box, `?` help, `q` quit
+## Keys — panes `1-5`/`F1-F5`, `[` `]`
+
+`r` refresh · `a` auto · `l` level · `f` filter · `t` timeframe · `/` search · `o` sort/open · `m` cash · `c` co-pilot · `?` help · `q` quit ·
+**new:** `s` stress test · `+` log a trade · `g` chart type · `w` weekly candles · `v` volume · `n` % vs benchmark · `x` focus chart · `←` `→` scrub · `Esc` close/leave.
+Every modal closes with `Esc` and moves focus with `Tab`.
 
 | Pane | What it shows |
 |---|---|
-| **1 Command Desk** | Prioritised **Terminal Signals** (`ACCUMULATE - Underweight & >15% Analyst Upside`, `TRIM WARNING - Exceeds 15% Handbook Cap`, `TAX ALERT - £7,500 Allowance Expiring in 138 days`, `BED & ISA …`). Select one to see *why*. Beside it: this month's exact-£ **buy plan (no selling)** and the ISA ledger. |
-| **2 Watchlist · Analysts** | All 20 names with sleeve pills (`All · Core ETFs · UK & Div · Trusts · Global Stocks`): price (GBP), day %, consensus, target, upside, yield, valuation, trend, weight vs target, top signal. |
-| **3 Tear-sheet** | Candlesticks + SMA lines (`1M/6M/1Y/5Y`), analyst target range & rating distribution, fundamentals, **annual tax-free dividend income**, news, and the ISA Impact Simulator. Search bar + Save button for unlisted tickers. |
-| **4 Handbook · Co-Pilot** | `handbook.md` rendered, plus a local rule-based co-pilot (`health`, `memo`, `tax`, `buy 750`, `explain NVDA`, `sim VUAG.L 2000`, `prompt`). Its wording follows your level. |
-| **5 News · Catalysts** | Described above. `Enter` / `o` (or clicking the link) opens the selected article in your browser; only `http(s)` links ever open. |
+| **1 Command Desk** | Prioritised **Terminal Signals** (`ACCUMULATE - Underweight & >15% Analyst Upside`, `TRIM WARNING - Exceeds 15% Handbook Cap`, `TAX ALERT - £7,500 Allowance Expiring in 138 days`, `BED & ISA …`, `DEPLOY RESERVE …`, `DATA NOTICE …`). Select one to see *why*. Beside it: this month's exact-£ **buy plan (no selling)** and the ISA ledger. |
+| **2 Watchlist · Analysts** | All 20 names with sleeve pills: price (GBP), day %, consensus, target, upside, yield, valuation, trend, weight vs target, top signal. |
+| **3 Tear-sheet** | The chart above, analyst target range & rating distribution, fundamentals, **annual tax-free dividend income**, news, and the ISA Impact Simulator. Search bar + Save button for unlisted tickers. |
+| **4 Handbook · Co-Pilot** | `handbook.md` rendered, plus a local rule-based co-pilot (`health`, `memo`, `tax`, `buy 750`, `explain NVDA`, `sim VUAG.L 2000`, `stress covid`, `prompt`). Wording follows your level. |
+| **5 News · Catalysts** | Company + macro headlines with source, relative time, summary, ticker badges and a clickable link. Only `http(s)` links ever open. |
 
 ### Experience levels
+Levels change **wording and density, never numbers** (`l`, or click the badge). Beginner: plain English, no jargon or rule IDs, no overlay row, a visual £20,000 bar. Intermediate: yield / forward P/E / analyst view, one-line rule summaries. Advanced: the full density, raw rule IDs, `GBp` unit audit, the factor maths in the simulator.
 
-Levels change **wording and density, never numbers**.
+## Macro Shock Simulator — what it does and does not do
 
-| | Beginner | Intermediate | Advanced |
-|---|---|---|---|
-| Signals | plain-English labels + **"What This Means"** under each | one-line **rule summaries** | raw rule IDs (`R-CAP-01`) + full rationale |
-| Watchlist | Valuation (*Good Value / Fair / Expensive*), Momentum (*Steady / Overheated / Beaten Down*), Analysts say, Income, Your ISA | yield, forward P/E, analyst rating & upside, sector | all 16 columns incl. RSI, SMA trend, score |
-| Tear-sheet | "At a glance" badges, no SMA lines | fundamentals + **sector weights** | all technicals, `GBp`/`GBX` **unit-audit** line, ISA Impact Simulator |
-| Desk extras | a visual **£20,000 allowance bar** | the monthly buy planner | the buy planner + ISA ledger |
+Per holding: `R = (1 + market × β) × (1 + Σ sector weight × sector shock) × (1 + (1/(1+dFX) − 1) × USD weight) − 1`; cash is not shocked.
+`β` is the provider's (or your `beta:` in config) and **defaults to 1.0 and is flagged** when missing; `dFX` is the % change of GBPUSD (USD per £1), so a falling pound *raises* the sterling value of USD assets.
+USD weight comes from `usd_exposure_pct` on your ETFs/trusts (approximate — **refresh them from the factsheet**), or 100% for a stock quoted in `USD`; unknown exposure is listed, not guessed.
+Presets live in `config.yaml` → `stress.presets` and are **rounded, illustrative approximations from memory, not exact historical data** — edit freely.
+Limits: only the ISA is shocked (a GIA is outside the wrapper); only USD is modelled as a foreign currency; a UK-listed stock counts as 0% USD even if its revenues are in dollars; provider betas are measured against different indices; the loss is measured from today's value, not from a past peak; layers combine multiplicatively so the three layer figures differ from the total by an interaction term (reported).
+
+## Personal files vs shipped examples
+
+| Committed (fictional) | Yours (git-ignored) |
+|---|---|
+| `config.example.yaml`, `data/holdings.example.csv`, `data/contributions.example.csv`, `.env.example` | `config.yaml`, `data/holdings.csv`, `data/contributions.csv`, `data/trades.csv`, `data/journal.csv`, `.env` |
+
+`python setup_isa.py` creates your copies from the examples. Without them the app shows the examples labelled **SAMPLE DATA** and writes nothing.
+`python terminal.py --doctor` checks the ignore rules (and fails if a personal file is *tracked*). If you ever tracked them: `git rm --cached <file>` and commit — and if real numbers were once pushed, removing them from the latest commit does **not** remove them from history.
+If the project lives in a repo **subfolder**, copy `repo_root_files/.github/` to the repository root so CI runs (GitHub only reads workflows there).
 
 ## Data sources — what actually works on the free tiers (verified live, Nov 2026)
 
 | Need | Source | Notes |
 |---|---|---|
 | US quotes | Finnhub `/quote` | real-time, 60 calls/min |
-| US daily history | Twelve Data `/time_series` | 1 credit each; **no dividends column** → yield from Finnhub |
+| US daily history | Twelve Data `/time_series` | 1 credit per symbol, **batched** into one request; no dividends column → yield from Finnhub |
 | FX (`GBPUSD=X`) | Twelve Data forex | falls back to Yahoo |
-| **LSE (`.L`) quotes & history** | **yfinance** | **Twelve Data's free plan refuses LSE** ("available starting with the Grow plan"). The chain spends *one* credit to find out, remembers it for 24 h, and uses yfinance. If you upgrade, it detects LSE access automatically; Twelve Data's `GBX` pence are then normalised to pounds like Yahoo's `GBp`. |
+| **LSE (`.L`) quotes & history** | **yfinance** | Twelve Data's free plan refuses LSE; the chain spends one credit to find out, remembers it for 24 h, and auto-detects a paid plan |
 | Analyst consensus (US) | Finnhub `/stock/recommendation` | |
 | Price targets | yfinance | Finnhub's `/price-target` is premium |
-| US fundamentals | Finnhub `/profile2` + `/metric` | yield/payout in percent, market cap in millions — handled |
-| News | Finnhub `/company-news` (US) + `/news` (macro) · yfinance for UK names | UK company news needs yfinance's news endpoint |
-| UK 10Y gilt | Bank of England IADB `IUDMNPY` | keyless; one polite retry on a throttled burst |
+| News | Finnhub `/company-news` + `/news` · yfinance for UK names | |
+| UK 10Y gilt | Bank of England IADB `IUDMNPY` | keyless |
 | Symbol search | Finnhub `/search` | |
 
-Twelve Data's free tier is **8 credits/minute, 800/day**. A persisted budget (`.cache/td_budget.json`) is spent on held positions
-first; when it runs out the chain simply uses another provider or the cache — startup never waits on a quota.
+Twelve Data's free tier is **8 credits/minute, 800/day** (batching cuts requests and retry loops, not credits). A persisted budget is spent on held positions first; a 429 trips that provider's breaker for 5 minutes instead of looping. Bars are stored in `.cache/bars.sqlite3`; a one-month top-up is merged only when it overlaps what is stored, otherwise (and at least weekly) the history is refetched in full.
 
 ## Configuration
 
-* **`.env`** (git-ignored, mode 600) — `TWELVEDATA_API_KEY`, `FINNHUB_API_KEY`. Both optional; copy `.env.example` or run `setup_isa.py`.
-  Keys travel in HTTP headers only and are never logged. Without keys the app behaves exactly like v0.1.
-* **`config.yaml`** — accounts (which ISAs are *flexible*: check each provider), the 20-ticker watchlist with `sleeve:` tags, target
-  weights (must sum to 100 with `cash_target_pct`; only your six sample holdings carry targets — the other 14 are watch-only),
-  per-ticker alerts, `ter_pct` (approximate OCFs — verify against the KID), `look_through` sector weights (approximate — refresh
-  quarterly), `aliases` (extra names for tagging news), and `ui.experience_level`.
-* **`handbook.md`** — the policy. Only the fenced `yaml handbook-rules` block is machine-read; edit a number, press `r`, signals change.
-* Edits made by the app (`l`, **★ Save**, the wizard) are line-based and comment-preserving, validated, and keep a `.bak`.
+* **`.env`** (git-ignored, mode 600) — `TWELVEDATA_API_KEY`, `FINNHUB_API_KEY`. Both optional; keys travel in HTTP headers only and are never logged.
+* **`config.yaml`** — accounts (`SS_ISA`/`LISA`/`GIA`, which ISAs are *flexible*), the 20-ticker watchlist with `sleeve:` tags, target weights (must sum to 100 with `cash_target_pct`), per-fund `look_through`, **`usd_exposure_pct`** and **`factsheet_as_of`**, `stress.presets`, `chart.benchmark`, `profile.fractional_shares` (false = whole-share buy plans, which report leftover cash), `ui.experience_level`.
+* **`handbook.md`** — the policy. Only the fenced `yaml handbook-rules` block is machine-read; v0.3 adds `risk.max_drawdown_pct` (your §2 tolerance) and `freshness.max_age_days`. Edit a number, press `r`, signals change.
+* Edits made by the app are line-based and comment-preserving, validated, atomic and keep a `.bak`.
 
 ## How it fits together
 
 ```
 handbook.md ──(handbook-rules)──┐
-config.yaml ── accounts · universe · targets · ui ──┤
-data/*.csv ── holdings · contributions ─────────────┤
-.env ── optional API keys                           ▼
-providers.py (TD · FH · Stooq clients, parsers) ─► market_intel.py ─► analyst_screener.py ─► portfolio.py ─► recommender.py ─► desk.py ─► terminal.py
-  ratelimit.py (credit budget) · news.py (pure)      cache · stale-on-error     consensus, RSI, SMA     GBP values,     signals + rule IDs     literacy.py (levels)
-                                                     breaker · unit-jump guard  unit reconciliation      sectors, OCF    conviction score       income.py (dividends)
+config.yaml ── accounts · universe · targets · stress · ui ──┤
+data/*.csv ── holdings · contributions · trades · journal ────┤
+.env ── optional API keys                                      ▼
+providers.py (TD · FH · Stooq, parsers) + breaker.py ─► market_intel.py ─► barstore.py (SQLite) ─► analyst_screener ─► portfolio ─► recommender ─► desk ─► terminal.py
+                                                                          stress_test.py · trade_log.py · charting.py · literacy.py (levels) · income.py · freshness.py · copilot.py
 ```
 
 ## ISA rules modelled (2026/27) — see `CLAUDE.md` §1
 Tax year 6 Apr 2026 – 5 Apr 2027; deadline = 00:00 London on 6 April (BST-aware, computed in UTC to avoid DST drift); £20,000
 unified allowance; £4,000 LISA sub-limit *inside* it (bonus never counts); flexible-ISA replacement (same tax year, flexible accounts
 only, per account); transfers aren't subscriptions; Bed & ISA = subscription + CGT disposal against the £3,000 exempt amount
-(Section 104 average cost). Not modelled: same-day/30-day CGT matching, Cash-ISA-only limit changes from April 2027, JISA.
+(Section 104 average cost). Not modelled: same-day/30-day CGT matching (the trade modal warns), Cash-ISA-only limit changes from April 2027, JISA.
 
 ## Currency handling — see `CLAUDE.md` §2
 `GBp`/`GBX` ÷ 100, `GBP` as-is (case-sensitive; never inferred from `.L`), USD→GBP = `USD / GBPUSD=X`, indices & FX are points/rates,
 unknown codes are refused not guessed, analyst targets are unit-reconciled against price, a 100× price jump between refreshes is
-rejected, and yield comes from dividend history (or Finnhub), never from Yahoo's unit-unreliable fields.
+rejected, and a trade price ~100× the live quote is refused as pence-in-pounds.
 
 ## Importing broker CSVs
 ```bash
 python -m engine.broker_import --broker t212 --account T212_ISA export.csv          # dry run
 python -m engine.broker_import --broker hl   --account HL_ISA   export.csv --write  # backs up, then writes
 ```
-Trading 212, Hargreaves Lansdown and Vanguard UK parsers are header-alias driven and **fail loudly, listing the headers they saw** (I could not verify them against real exports).
+Trading 212, Hargreaves Lansdown and Vanguard UK parsers are header-alias driven and **fail loudly, listing the headers they saw**. A Trading 212 export labelled `Time (UTC)` is now recognised. They have not been verified against every real export — if one fails, the error lists the headers to add to `ALIASES`.
 
 ## Known limits (read these)
-* **Valuation vs 5-year average** is *price* vs its own 5-year mean price, not a P/E comparison (no free historical-earnings source).
-* **UK company news** depends on yfinance's news endpoint; on networks that block it the UK names show no headlines (US names and macro still work). Finnhub article links are Finnhub redirect URLs that forward to the publisher.
-* The **Stooq** fallback is keyless and states no currency, so it can only supply a price when a currency is already known from an earlier source; it could not be reached from my test environment, so it is covered by parser tests only.
-* Dividend income is a **trailing-12-month projection**, not a forecast. Accumulating funds are shown as reinvested, not cash.
-* `ISIN`s in `config.yaml` are included only where I'm certain; check before relying on them for imports.
+* **Valuation vs 5-year average** is *price* vs its own 5-year mean price, not a P/E comparison.
+* **UK company news** needs yfinance's news endpoint; where it is blocked UK names show no headlines (US names and macro still work).
+* The **Stooq** fallback is keyless, states no currency, and is covered by parser tests only.
+* **1W** is the last five *daily* candles: the free feeds have no intraday history.
+* Candle wicks are drawn with `│`, so their ends are quantised to a whole terminal row; bodies use half-rows.
+* The chart's **average-cost line** for a USD-quoted holding is your £ cost × today's GBP/USD (marked `≈`), not your purchase-date rate.
+* `look_through`, `usd_exposure_pct` and `ter_pct` are **approximate and hand-maintained**; `R-DAT-01` tells you when they are stale.
+* Dividend income is a trailing-12-month projection, not a forecast.
+* **GIA sales logged in the trade modal** show the Section 104 gain but do not update `cgt.realised_gains_ytd_gbp` (handbook §8) — you do that.
 * Tests are offline by default; `RUN_LIVE=1 python -m pytest -q tests/test_live_smoke.py` exercises the real providers with your keys.
+
+## Roadmap
+**v0.4** returns (XIRR / time-weighted vs benchmark) and dividends-received from the trade ledger, CGT with Section 104 + 30-day matching, `--as-of DATE` to rehearse the 6 April 2027 rollover (and the 2027/28 rule row), broker import inside the wizard, EUR/JPY FX layers ·
+**v0.5** report/digest output, alerts, saved custom scenarios, high-contrast & narrow-width themes ·
+**v1.0** stable schema with tested migrations, verified imports from real exports, rollover rehearsed, key handling reviewed.
