@@ -3,6 +3,8 @@
 All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/); versions follow `0.MINOR.PATCH` until v1.0.
 *Quantitative modelling and personal handbook tool only. Not FCA-regulated financial advice.*
 
+> v0.2 remains available, frozen, on the [`v0.2` branch](https://github.com/Inxhil/UK-ISA-Compliance-Terminal/tree/v0.2).
+
 ## [0.3.0] — 2026-11
 
 ### Upgrading from v0.2 (read this first — your personal files change status)
