@@ -7,7 +7,7 @@ Nothing leaves your machine except ticker symbols and the search text you type.
 > **Quantitative modelling and personal handbook tool only. Not FCA-regulated financial advice.**
 > It turns rules *you* wrote into flags and arithmetic. It does not know your circumstances.
 
-> **Looking for v0.2?** v0.3 is the main version. v0.2 is kept, frozen, on the [`v0.2` branch](https://github.com/Inxhil/UK-ISA-Compliance-Terminal/tree/v0.2) — [download the zip](https://github.com/Inxhil/UK-ISA-Compliance-Terminal/archive/refs/heads/v0.2.zip) or `git clone --branch v0.2 https://github.com/Inxhil/UK-ISA-Compliance-Terminal.git`. Note: v0.2 keeps its sample `config.yaml` and `data/*.csv` as *tracked* files, so if you use it with real figures, git-ignore those files first.
+> **Looking for v0.2?** v0.3 is the main version. v0.2 is kept on the [`v0.2` branch](https://github.com/Inxhil/UK-ISA-Compliance-Terminal/tree/v0.2) — [download the zip](https://github.com/Inxhil/UK-ISA-Compliance-Terminal/archive/refs/heads/v0.2.zip) or `git clone --branch v0.2 https://github.com/Inxhil/UK-ISA-Compliance-Terminal.git`. It receives bug fixes but no new features (see [SECURITY.md](SECURITY.md)). Note: v0.2 keeps its sample `config.yaml` and `data/*.csv` as *tracked* files, so if you use it with real figures, git-ignore those files first.
 
 ## Why I built this
 
