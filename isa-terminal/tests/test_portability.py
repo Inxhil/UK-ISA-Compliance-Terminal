@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 import stat
 import subprocess
 import sys
+import types
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -40,3 +43,42 @@ def test_every_command_prints_its_help(argv):
     r = subprocess.run([sys.executable, *argv], cwd=ROOT, capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stderr[-400:]
     assert "usage:" in r.stdout and "Traceback" not in r.stderr
+
+
+def test_broker_csv_saved_in_windows_1252_is_read(tmp_path):
+    """Excel's "CSV (Comma delimited)" on Windows stores the pound sign as the single byte 0xA3, which is not valid UTF-8."""
+    from engine.broker_import import _csv_rows
+    p = tmp_path / "hl.csv"
+    p.write_bytes("Trade date,Description,Value (\u00a3)\n07/04/2026,Test fund,\"-2,750.00\"\n".encode("cp1252"))
+    headers, rows = _csv_rows(p)
+    assert headers == ["Trade date", "Description", "Value (\u00a3)"] and rows[0]["Description"] == "Test fund"
+
+
+def test_broker_csv_in_an_unknown_encoding_is_refused_clearly(tmp_path):
+    from engine.broker_import import BrokerImportError, _csv_rows
+    p = tmp_path / "bad.csv"
+    p.write_bytes(b"a,b\n\x81,\x8d\n")                          # 0x81 and 0x8d are undefined in Windows-1252 and invalid in UTF-8
+    with pytest.raises(BrokerImportError, match="text encoding"):
+        _csv_rows(p)
+
+
+def test_a_failed_pragma_never_leaks_the_database_handle(tmp_path):
+    """Windows cannot move aside a corrupt database that is still open, so ``_connect`` must close it before re-raising."""
+    from engine.barstore import BarStore
+    fake = mock.MagicMock()
+    fake.execute.side_effect = sqlite3.DatabaseError("file is not a database")
+    store = BarStore.__new__(BarStore)
+    store.path = tmp_path / "bars.sqlite3"
+    with mock.patch("engine.barstore.sqlite3.connect", return_value=fake):
+        with pytest.raises(sqlite3.DatabaseError):
+            store._connect()
+    fake.close.assert_called_once()
+
+
+def test_doctor_does_not_nag_about_posix_modes_on_windows(tmp_path, monkeypatch):
+    from engine import doctor
+    (tmp_path / ".env").write_text("FINNHUB_API_KEY=fake\n", encoding="utf-8")
+    monkeypatch.setattr(doctor, "os", types.SimpleNamespace(name="nt"))
+    found = doctor.check_env(tmp_path)
+    assert any(c.level == doctor.INFO and "not checked on Windows" in c.title for c in found)
+    assert not any(c.level == doctor.WARN for c in found)

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import io
 import re
 import shutil
 import sys
@@ -199,12 +200,25 @@ class SymbolResolver:
         return None
 
 
+def _read_text(path: str | Path) -> str:
+    """UTF-8 (with or without BOM), else Windows-1252: Excel's "CSV (Comma delimited)" saves in the local code page on Windows, so a
+    pound sign arrives as the single byte 0xA3. Anything else is refused with a clear message rather than guessed."""
+    raw = Path(path).read_bytes()
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        pass
+    try:
+        return raw.decode("cp1252")
+    except UnicodeDecodeError as exc:
+        raise BrokerImportError(f"{path}: cannot read the file's text encoding (expected UTF-8 or Windows-1252)") from exc
+
+
 def _csv_rows(path: str | Path) -> tuple[list[str], list[dict[str, str]]]:
-    with open(path, newline="", encoding="utf-8-sig") as fh:
-        rd = csv.DictReader(fh)
-        if not rd.fieldnames:
-            raise BrokerImportError(f"{path}: empty file / no header row")
-        return list(rd.fieldnames), [r for r in rd if any((v or "").strip() for v in r.values())]
+    rd = csv.DictReader(io.StringIO(_read_text(path), newline=""))
+    if not rd.fieldnames:
+        raise BrokerImportError(f"{path}: empty file / no header row")
+    return list(rd.fieldnames), [r for r in rd if any((v or "").strip() for v in r.values())]
 
 
 # --------------------------------------------------------------------------- Trading 212

@@ -1,0 +1,5 @@
+# Keep LF line endings in every checkout (Git for Windows would otherwise convert to CRLF and break byte-exact tests/files).
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.sqlite3 binary

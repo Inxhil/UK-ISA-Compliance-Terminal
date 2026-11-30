@@ -54,7 +54,11 @@ class BarStore:
     # -- plumbing --------------------------------------------------------------------------------
     def _connect(self) -> sqlite3.Connection:
         con = sqlite3.connect(self.path, timeout=10.0)
-        con.execute("PRAGMA synchronous=NORMAL")
+        try:
+            con.execute("PRAGMA synchronous=NORMAL")
+        except BaseException:                                      # e.g. "file is not a database": never leak the handle
+            con.close()                                            # (Windows cannot move aside a file that is still open)
+            raise
         return con
 
     def _init(self) -> None:

@@ -196,7 +196,7 @@ def run(proj, **ans):
 
 
 def rows(proj):
-    return list(csv.DictReader(open(proj / "data" / "holdings.csv")))
+    return list(csv.DictReader(open(proj / "data" / "holdings.csv", encoding="utf-8")))
 
 
 BASE = dict(builder_mode="fresh",
@@ -423,9 +423,10 @@ def test_env_keys_are_written_owner_only_from_the_first_byte_and_never_backed_up
     monkeypatch.setattr(os, "replace", spy)
     env = tmp_path / ".env"
     W.write_env_keys(env, {"TWELVEDATA_API_KEY": "td0123456789abcdefABCDEF012345"})
-    assert seen["mode"] == 0o600 and stat.S_IMODE(env.stat().st_mode) == 0o600 and not (tmp_path / ".env.bak").exists()
+    posix = os.name != "nt"                                         # permission bits only mean something on POSIX
+    assert (not posix or (seen["mode"] == 0o600 and stat.S_IMODE(env.stat().st_mode) == 0o600)) and not (tmp_path / ".env.bak").exists()
     W.write_env_keys(env, {"FINNHUB_API_KEY": "fh0123456789abcdefABCDEF0123456789abcd"})
-    assert stat.S_IMODE(env.stat().st_mode) == 0o600 and env.read_text().count("API_KEY=") == 2
+    assert (not posix or stat.S_IMODE(env.stat().st_mode) == 0o600) and env.read_text(encoding="utf-8").count("API_KEY=") == 2
 
 
 def test_existing_env_lines_and_comments_survive_a_key_update(tmp_path):

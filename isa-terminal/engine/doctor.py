@@ -71,9 +71,13 @@ def check_env(root: Path) -> list[Check]:
     if not p.exists():
         return [Check(INFO, "keys", "no .env file: running keyless (yfinance + Bank of England only)", "optional: python setup_isa.py adds keys with a hidden prompt")]
     out: list[Check] = []
-    mode = stat.S_IMODE(p.stat().st_mode)
-    out.append(Check(OK, "keys", ".env permissions are owner-only") if mode & 0o077 == 0 else
-               Check(WARN, "keys", f".env is readable by other users (mode {mode:o})", "chmod 600 .env"))
+    if os.name == "nt":                                            # POSIX mode bits are not meaningful on Windows
+        out.append(Check(INFO, "keys", ".env permissions are not checked on Windows (the file relies on your user profile's permissions)",
+                         "keep the folder out of shared or synced locations"))
+    else:
+        mode = stat.S_IMODE(p.stat().st_mode)
+        out.append(Check(OK, "keys", ".env permissions are owner-only") if mode & 0o077 == 0 else
+                   Check(WARN, "keys", f".env is readable by other users (mode {mode:o})", "chmod 600 .env"))
     names = {}
     for line in p.read_text(encoding="utf-8").splitlines():
         if "=" in line and not line.lstrip().startswith("#"):

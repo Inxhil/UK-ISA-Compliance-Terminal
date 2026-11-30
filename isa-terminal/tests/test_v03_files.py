@@ -231,11 +231,11 @@ def test_a_bad_csv_row_is_a_failure_that_names_the_line(example_project):
 
 
 def test_handbook_and_config_inconsistencies_are_warnings(example_project):
-    h = (example_project / "handbook.md").read_text().replace("risk:                           # §2", "xrisk:                          # §2")
-    (example_project / "handbook.md").write_text(re.sub(r"\nxrisk:.*?\n  max_drawdown_pct: 35[^\n]*\n", "\n", h, flags=re.S))
+    h = (example_project / "handbook.md").read_text(encoding="utf-8").replace("risk:                           # §2", "xrisk:                          # §2")
+    (example_project / "handbook.md").write_text(re.sub(r"\nxrisk:.*?\n  max_drawdown_pct: 35[^\n]*\n", "\n", h, flags=re.S), encoding="utf-8")
     w = " | ".join(c.title for c in levels(check_project(example_project, today=date(2026, 11, 18)), WARN))
     assert "no risk.max_drawdown_pct" in w
-    (example_project / "handbook.md").write_text((ROOT / "handbook.md").read_text().replace("reserve_target_pct: 5", "reserve_target_pct: 9"))
+    (example_project / "handbook.md").write_text((ROOT / "handbook.md").read_text(encoding="utf-8").replace("reserve_target_pct: 5", "reserve_target_pct: 9"), encoding="utf-8")
     assert "cash sleeve differs" in titles(levels(check_project(example_project, today=date(2026, 11, 18)), WARN))
 
 
@@ -248,6 +248,7 @@ def test_old_schema_and_stale_fund_data_are_warnings_with_a_fix(example_project)
     assert any("stale or undated" in x.title and "R-DAT-01" in x.title for x in levels(late, WARN))
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits are not meaningful on Windows")
 def test_env_permissions_are_checked_and_no_secret_value_is_ever_printed(example_project):
     secret = "tdSECRETVALUE0123456789abcdef"
     env = example_project / ".env"

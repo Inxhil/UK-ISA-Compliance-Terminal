@@ -100,7 +100,7 @@ def test_guided_run_sets_everything_and_the_engine_reads_it_back(proj):
     assert (proj / "data" / "contributions.csv.bak").exists()                                                    # old ledger kept
     assert "AZN.L" in (proj / "data" / "holdings.csv").read_text()                                                # sample holdings untouched
     env = W.read_env_keys(proj / ".env")
-    assert env == {"TWELVEDATA_API_KEY": TD, "FINNHUB_API_KEY": FH} and stat.S_IMODE(os.stat(proj / ".env").st_mode) == 0o600
+    assert env == {"TWELVEDATA_API_KEY": TD, "FINNHUB_API_KEY": FH} and (os.name == "nt" or stat.S_IMODE(os.stat(proj / ".env").st_mode) == 0o600)
     assert res.level == "beginner" and res.used == Decimal("12500.00") and set(res.keys_set) == {"TWELVEDATA_API_KEY", "FINNHUB_API_KEY"}
 
 

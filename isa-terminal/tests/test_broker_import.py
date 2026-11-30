@@ -116,7 +116,7 @@ class TestHargreaves:
     def test_unit_cost_mismatch_is_flagged(self, tmp_path):
         p = tmp_path / "hl.csv"
         p.write_text("Trade date,Reference,Description,Unit cost (p),Quantity,Value (£)\n"
-                     "07/04/2026,B1,Vanguard FTSE All-World UCITS ETF Accumulating,137.50,20,\"-2,750.00\"\n")   # pounds given as pence
+                     "07/04/2026,B1,Vanguard FTSE All-World UCITS ETF Accumulating,137.50,20,\"-2,750.00\"\n", encoding="utf-8")   # pounds given as pence
         assert any("differs" in w for w in parse_hargreaves(p, "HL_ISA", WATCH).warnings)
 
     def test_transfer_in_is_not_a_deposit(self, res):

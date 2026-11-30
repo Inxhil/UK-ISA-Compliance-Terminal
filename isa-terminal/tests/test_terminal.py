@@ -1,5 +1,6 @@
 """Headless Textual tests (demo data, no network). Uses asyncio.run so no pytest plugin is required."""
 import asyncio
+import os
 import shutil
 from datetime import datetime
 from pathlib import Path
@@ -54,7 +55,7 @@ def plain(widget) -> str:
         content = widget.render() if hasattr(widget, "render") else widget
     if hasattr(content, "plain"):
         return content.plain
-    con = Console(width=160, record=True, force_terminal=False, color_system=None, file=open("/dev/null", "w"))
+    con = Console(width=160, record=True, force_terminal=False, color_system=None, file=open(os.devnull, "w"))
     con.print(content)
     return con.export_text()
 
