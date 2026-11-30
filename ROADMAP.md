@@ -50,6 +50,7 @@ This is a plan, not a promise. It is a one-person project, so most versions have
 
 - CI now runs on Ubuntu (Python 3.11–3.13), Windows (3.11 and 3.13) and macOS (3.13). The `.env` permission check is OS-aware: on Windows `--doctor` says it is not checked there instead of nagging about POSIX modes; the docs should still say plainly that `.env` relies on your user profile's permissions on Windows.
 - Short retry around `os.replace` for files briefly locked by antivirus or sync tools.
+- **Known issue being investigated:** on Windows, arrow-key scrubbing of the chart after hovering with the mouse is sometimes ignored. The test for it passes on Linux and macOS and is marked as an expected failure on Windows until the cause is found.
 - **Done when:** the full suite is green on all three systems, and a clean install of wizard-then-terminal works on Windows.
 </details>
 
