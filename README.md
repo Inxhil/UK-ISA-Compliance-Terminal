@@ -1,6 +1,10 @@
 
 # UK Stocks & Shares ISA — Command Centre & Handbook · v0.3
 
+[![tests](https://github.com/Inxhil/UK-ISA-Compliance-Terminal/actions/workflows/tests.yml/badge.svg)](https://github.com/Inxhil/UK-ISA-Compliance-Terminal/actions/workflows/tests.yml)
+
+**[Getting started](docs/GETTING_STARTED.md)** · **[Roadmap](ROADMAP.md)** · **[Contributing](CONTRIBUTING.md)** · **[Security](SECURITY.md)** · [Changelog](isa-terminal/CHANGELOG.md)
+
 A local, dark-mode, Bloomberg-style terminal for managing a UK Stocks & Shares ISA against **your own written handbook**.
 Free data only (Twelve Data / Finnhub free tiers if you add keys, Yahoo Finance always, Bank of England for the gilt yield).
 Nothing leaves your machine except ticker symbols and the search text you type.

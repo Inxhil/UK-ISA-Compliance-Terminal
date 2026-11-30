@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security problem (private)
+    url: https://github.com/Inxhil/UK-ISA-Compliance-Terminal/security/advisories/new
+    about: Please do not open a public issue for security problems. See SECURITY.md.
+  - name: Getting started guide
+    url: https://github.com/Inxhil/UK-ISA-Compliance-Terminal/blob/main/docs/GETTING_STARTED.md
+    about: Install steps, Windows tips and troubleshooting.

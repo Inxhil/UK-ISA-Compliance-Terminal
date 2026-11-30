@@ -1,0 +1,34 @@
+name: My broker file did not import
+description: The importer rejected a broker CSV, or read it wrongly
+labels: [broker-import]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The importer lists the column headers it saw when it cannot read a file. **Paste only that header row.**
+        Please do not attach the file, and do not paste transactions, amounts, dates or account details.
+  - type: dropdown
+    id: broker
+    attributes:
+      label: Broker
+      options: [Trading 212, Hargreaves Lansdown, Vanguard, AJ Bell, Interactive Investor, Freetrade, Other]
+    validations:
+      required: true
+  - type: textarea
+    id: headers
+    attributes:
+      label: Header row only
+      description: The first line of the CSV (the column names), or the headers listed in the error message.
+    validations:
+      required: true
+  - type: textarea
+    id: error
+    attributes:
+      label: Error message (if any)
+  - type: checkboxes
+    id: safe
+    attributes:
+      label: Privacy check
+      options:
+        - label: I have pasted only column names, with no transactions, amounts or account details.
+          required: true

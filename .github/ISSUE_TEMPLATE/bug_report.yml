@@ -1,0 +1,52 @@
+name: Bug report
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. **Never paste API keys, balances, account numbers or screenshots of your real portfolio.**
+        If you paste `python terminal.py --doctor`, look through it first: it prints how much of your allowance you have used.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "`python terminal.py --help` prints it on the first line (for example v0.3.0)."
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options: [Windows, macOS, Linux]
+    validations:
+      required: true
+  - type: input
+    id: python
+    attributes:
+      label: Python version
+      description: "Output of `python --version`."
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Include any error text. Describe what you saw (a blank window, an error message, a window that closed).
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect instead?
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+  - type: checkboxes
+    id: safe
+    attributes:
+      label: Privacy check
+      options:
+        - label: I have removed API keys, balances and account details from everything I pasted.
+          required: true

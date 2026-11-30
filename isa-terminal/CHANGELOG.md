@@ -10,6 +10,7 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/); ve
 ### Added
 - `ROADMAP.md` (plain-English plan to v1.0) and `docs/GETTING_STARTED.md` (step-by-step install and first-run guide), both at the repository root.
 - `CONTRIBUTING.md`, `CLA.md` (contributor licence agreement) and a pull-request template: issues and ideas welcome, code pull requests by invitation.
+- Issue templates (bug report, broker file did not import, tax-rule correction), a CI badge and a links row at the top of the README.
 
 ### Fixed
 - **Windows:** every file the wizard or the trade modal wrote could crash on Windows with Python 3.11 or 3.12, because `atomic_write` called
