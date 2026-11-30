@@ -111,8 +111,6 @@ def test_when_the_ticker_is_the_benchmark_it_is_compared_with_the_other_core_etf
     run(proj, sc)
 
 
-@pytest.mark.xfail(sys.platform == "win32", strict=False,
-                   reason="flaky on Windows runners: arrow-key scrubbing after a hover is sometimes ignored (investigating; see ROADMAP v0.3.1)")
 def test_hover_and_keyboard_scrubbing_drive_the_fixed_readout(proj):
     async def sc(app, pilot):
         await sheet(pilot)
@@ -123,12 +121,14 @@ def test_hover_and_keyboard_scrubbing_drive_the_fixed_readout(proj):
         s = c.series()
         assert s.candles[c.cursor].end in txt(app.query_one("#xhair", Static)) or s.candles[c.cursor].end[5:] in txt(app.query_one("#xhair", Static))
         await pilot.press("x"); await pilot.pause(0.5)
-        for _ in range(3):                                         # a late synthetic hover event can re-set the cursor on slow Windows runners
+        info = [("after x", c.cursor, type(app.focused).__name__, getattr(app.focused, "id", None), c.has_focus, app.query_one(TabbedContent).active)]
+        for _ in range(3):
             before = c.cursor
             await pilot.press("right"); await pilot.pause(0.5)
+            info.append((before, c.cursor, type(app.focused).__name__, getattr(app.focused, "id", None), c.has_focus))
             if c.cursor == min(before + 1, len(s) - 1):
                 break
-        assert c.cursor == min(before + 1, len(s) - 1)
+        assert c.cursor == min(before + 1, len(s) - 1), info
         await pilot.press("home"); await pilot.pause(0.2)
         assert c.cursor == 0
         await pilot.press("end"); await pilot.pause(0.2)
