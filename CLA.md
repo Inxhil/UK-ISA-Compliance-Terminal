@@ -1,8 +1,5 @@
 # Contributor Licence Agreement
 
-<!-- Maintainer note: a plain-English draft in the style of common individual CLAs (Apache ICLA / Harmony). It is not legal advice.
-     Have a solicitor review it before relying on it, especially clauses 2, 7 and 10, and whether a company or other entity should become the copyright holder if the project is commercialised. -->
-
 Thank you for wanting to contribute to the **UK Stocks & Shares ISA Command Centre**.
 This agreement keeps ownership clear so the project can keep evolving, including, possibly, under different licence terms in future.
 **You keep the copyright in what you write.** You give the Maintainer a broad licence to use it.

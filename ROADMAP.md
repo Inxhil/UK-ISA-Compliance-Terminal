@@ -1,6 +1,6 @@
 # Roadmap
 
-*Where the UK ISA Command Centre is heading on the way to v1.0 · updated 30 November 2026 · draft for review*
+*Where the UK ISA Command Centre is heading on the way to v1.0 · updated 30 November 2026*
 
 This is a plan, not a promise. It is a one-person project, so most versions have **no dates**. There is one exception: the **2027/28 tax year starts on 6 April 2027**, and v0.4 is built around being ready for it.
 

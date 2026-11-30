@@ -10,7 +10,7 @@ Today the app helps one person run one tax wrapper (a Stocks & Shares ISA) again
 
 What makes it distinct is not breadth. It is **UK tax awareness, privacy by design, and rules you can read and change**. Generic terminals cannot match that, and cloud finance apps will not.
 
-## Who it is for (assumption to confirm)
+## Who it is for (working assumption)
 
 First: **UK self-directed investors**, including students and first-time ISA users, who want their own rules enforced and explained, and who care that their data stays on their own computer.
 Later, possibly: people with a side business or a company who want tax planning (not accounting) alongside their investing.
