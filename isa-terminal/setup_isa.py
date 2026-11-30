@@ -31,6 +31,7 @@ from typing import Any, Callable, Mapping, Sequence
 
 from engine import DISCLAIMER, __version__
 from engine.config import EXPERIENCE_LEVELS, ConfigError, load_config
+from engine.textio import ensure_utf8_output
 from engine.config_edit import set_experience_level, set_monthly_contribution
 from engine.isa_engine import now_london, rules_for, tax_year_for
 from engine.portfolio_builder import (KIND_WRAPPER, WRAPPER_KIND, BuilderError, HoldingDraft, TickerCheck, account_id, allocation_status,
@@ -736,6 +737,7 @@ def builder_answers(a: argparse.Namespace) -> dict[str, Any] | None:
 
 def main(argv: Sequence[str] | None = None, *, root: Path | None = None, input_fn: Callable[[str], str] = input,
          getpass_fn: Callable[[str], str] = getpass.getpass, out: Callable[[str], None] = print, market: Any | None = None) -> int:
+    ensure_utf8_output()
     ap = argparse.ArgumentParser(description="First-run wizard for the UK ISA Command Centre. " + DISCLAIMER)
     ap.add_argument("--non-interactive", action="store_true", help="never prompt; use only the flags below")
     ap.add_argument("--level", choices=EXPERIENCE_LEVELS)

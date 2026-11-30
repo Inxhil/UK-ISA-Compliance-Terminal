@@ -37,6 +37,7 @@ from textual.widgets import Button, DataTable, Input, Markdown, RichLog, Select,
 
 from engine import DISCLAIMER, __version__
 from engine import news as newsmod
+from engine.textio import ensure_utf8_output
 from engine.analyst_screener import AnalystSnapshot
 from engine.config import EXPERIENCE_LEVELS, SLEEVES, ConfigError, WatchItem, load_config
 from engine.config_edit import append_watch_item, set_experience_level
@@ -1679,6 +1680,7 @@ class ISATerminal(App[None]):
 
 # ------------------------------------------------------------------------------------------------ CLI
 def main(argv: Sequence[str] | None = None) -> int:
+    ensure_utf8_output()
     ap = argparse.ArgumentParser(description=f"UK ISA Command Centre v{__version__} — Bloomberg-style terminal. " + DISCLAIMER)
     ap.add_argument("--demo", action="store_true", help="synthetic demo data, no network")
     ap.add_argument("--live", action="store_true", help="never fall back to demo data")

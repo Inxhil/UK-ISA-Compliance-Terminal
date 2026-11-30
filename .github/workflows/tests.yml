@@ -46,4 +46,12 @@ jobs:
           grep -E '^(FAILED|ERROR)' pytest.log | head -40 | while IFS= read -r line; do echo "::error::${line:0:400}"; done
           tail -n 4 pytest.log | while IFS= read -r line; do echo "::notice::${line:0:300}"; done
       - name: Doctor on the shipped examples (must not report a failure)
-        run: python terminal.py --doctor --config config.example.yaml
+        shell: bash
+        run: |
+          set -o pipefail
+          python terminal.py --doctor --config config.example.yaml 2>&1 | tee doctor.log
+      - name: Show doctor output on failure
+        if: failure()
+        shell: bash
+        run: |
+          tail -n 30 doctor.log | while IFS= read -r line; do echo "::error::${line:0:300}"; done

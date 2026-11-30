@@ -28,6 +28,7 @@ from typing import Iterable, Mapping, Sequence
 
 from engine.config import AppConfig, WatchItem, load_config
 from engine.currency import split_currency
+from engine.textio import ensure_utf8_output
 from engine.isa_engine import LedgerEntry
 from engine.portfolio import HoldingRow
 
@@ -442,6 +443,7 @@ def append_ledger(path: Path, entries: Sequence[LedgerEntry]) -> int:
 
 # --------------------------------------------------------------------------- CLI
 def main(argv: Sequence[str] | None = None) -> int:
+    ensure_utf8_output()
     ap = argparse.ArgumentParser(prog="python -m engine.broker_import", description=__doc__.split("\n\n")[0])
     ap.add_argument("file")
     ap.add_argument("--broker", choices=["auto", "t212", "hl", "vanguard"], default="auto")

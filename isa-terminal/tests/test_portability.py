@@ -82,3 +82,12 @@ def test_doctor_does_not_nag_about_posix_modes_on_windows(tmp_path, monkeypatch)
     found = doctor.check_env(tmp_path)
     assert any(c.level == doctor.INFO and "not checked on Windows" in c.title for c in found)
     assert not any(c.level == doctor.WARN for c in found)
+
+
+@pytest.mark.parametrize("argv", [["terminal.py", "--doctor", "--config", "config.example.yaml"], ["terminal.py", "--demo", "--snapshot"]])
+def test_commands_survive_a_windows_1252_stdout(argv):
+    """A redirected or piped stdout on Windows uses Windows-1252, which cannot encode arrows and ticks: this used to crash."""
+    env = dict(os.environ, PYTHONIOENCODING="cp1252", PYTHONUTF8="0")
+    r = subprocess.run([sys.executable, *argv], cwd=ROOT, capture_output=True, env=env, timeout=120)
+    assert r.returncode == 0, r.stderr.decode("utf-8", "replace")[-400:]
+    assert b"Traceback" not in r.stderr and len(r.stdout) > 100
