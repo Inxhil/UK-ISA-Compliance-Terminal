@@ -8,6 +8,7 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/); ve
 ## [Unreleased] — fixes heading to 0.3.1
 
 ### Added
+- Concept briefs in `docs/concepts/` (vision, Learn section, ISA-layer features, quality-of-life extras): ideas under study, nothing scheduled.
 - CI on **Windows** (Python 3.11 and 3.13) and **macOS** (3.13) as well as Linux, with failures surfaced as annotations; `.gitattributes` keeps LF line endings in every checkout.
 - `ROADMAP.md` (plain-English plan to v1.0) and `docs/GETTING_STARTED.md` (step-by-step install and first-run guide), both at the repository root.
 - `CONTRIBUTING.md`, `CLA.md` (contributor licence agreement) and a pull-request template: issues and ideas welcome, code pull requests by invitation.

@@ -165,6 +165,8 @@ v1.0 ships only when **all** of these are true:
 
 ## After 1.0 *(ideas, not commitments)*
 
+Bigger ideas (a Learn section, new ISA-layer features, quality-of-life extras and a possible module-based "UK wealth terminal") are written up as concept briefs in [`docs/concepts`](docs/concepts/README.md). Nothing there is scheduled.
+
 - **A graphical desktop version** alongside the terminal one. The terminal version stays as the "classic" line, supported the way v0.2 is now (bug fixes, no new features). It starts only when real users say they cannot use a terminal, the v0.8 groundwork is done, and there is time to look after both.
 - **More currencies in the stress test** (EUR, JPY) beyond sterling/dollar.
 - **Households:** separate profiles, so a couple can each track their own allowance.
