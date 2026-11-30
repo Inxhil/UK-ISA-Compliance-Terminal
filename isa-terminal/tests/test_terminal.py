@@ -55,7 +55,7 @@ def plain(widget) -> str:
         content = widget.render() if hasattr(widget, "render") else widget
     if hasattr(content, "plain"):
         return content.plain
-    con = Console(width=160, record=True, force_terminal=False, color_system=None, file=open(os.devnull, "w"))
+    con = Console(width=160, record=True, force_terminal=False, color_system=None, file=open(os.devnull, "w", encoding="utf-8"))
     con.print(content)
     return con.export_text()
 

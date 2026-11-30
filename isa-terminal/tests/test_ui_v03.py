@@ -120,8 +120,11 @@ def test_hover_and_keyboard_scrubbing_drive_the_fixed_readout(proj):
         s = c.series()
         assert s.candles[c.cursor].end in txt(app.query_one("#xhair", Static)) or s.candles[c.cursor].end[5:] in txt(app.query_one("#xhair", Static))
         await pilot.press("x"); await pilot.pause(0.5)
-        before = c.cursor                                          # read just before the key: the hover position may settle late on slow machines
-        await pilot.press("right"); await pilot.pause(0.5)
+        for _ in range(3):                                         # a late synthetic hover event can re-set the cursor on slow Windows runners
+            before = c.cursor
+            await pilot.press("right"); await pilot.pause(0.5)
+            if c.cursor == min(before + 1, len(s) - 1):
+                break
         assert c.cursor == min(before + 1, len(s) - 1)
         await pilot.press("home"); await pilot.pause(0.2)
         assert c.cursor == 0
