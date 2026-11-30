@@ -27,7 +27,7 @@ python terminal.py            # live data; falls back to clearly-labelled DEMO i
 python terminal.py --demo     # synthetic data, no network (good for a first look)
 python terminal.py --doctor   # offline health check of your files, keys (names only) and git privacy
 python terminal.py --migrate  # upgrade an older config.yaml to the current schema (keeps comments; writes a .bak)
-python -m pytest -q           # 650+ offline tests
+python -m pytest -q           # 900+ offline tests
 ```
 Needs Python ≥ 3.11 and a terminal ≥ 150×30 (true-colour recommended; below 30 rows secondary panels collapse so nothing clips).
 
