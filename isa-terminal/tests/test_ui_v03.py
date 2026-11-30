@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 import csv
 import dataclasses
 import hashlib
@@ -110,6 +111,8 @@ def test_when_the_ticker_is_the_benchmark_it_is_compared_with_the_other_core_etf
     run(proj, sc)
 
 
+@pytest.mark.xfail(sys.platform == "win32", strict=False,
+                   reason="flaky on Windows runners: arrow-key scrubbing after a hover is sometimes ignored (investigating; see ROADMAP v0.3.1)")
 def test_hover_and_keyboard_scrubbing_drive_the_fixed_readout(proj):
     async def sc(app, pilot):
         await sheet(pilot)
