@@ -121,7 +121,7 @@ def test_hover_and_keyboard_scrubbing_drive_the_fixed_readout(proj):
         s = c.series()
         assert s.candles[c.cursor].end in txt(app.query_one("#xhair", Static)) or s.candles[c.cursor].end[5:] in txt(app.query_one("#xhair", Static))
         await pilot.press("x"); await pilot.pause(0.5)
-        info = [("after x", c.cursor, type(app.focused).__name__, getattr(app.focused, "id", None), c.has_focus, app.query_one(TabbedContent).active)]
+        info = [("after x", c.cursor, type(app.focused).__name__, getattr(app.focused, "id", None), c.has_focus, app.query_one("TabbedContent").active)]
         for _ in range(3):
             before = c.cursor
             await pilot.press("right"); await pilot.pause(0.5)
