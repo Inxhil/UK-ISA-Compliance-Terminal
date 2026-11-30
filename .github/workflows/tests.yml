@@ -5,16 +5,23 @@ name: tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, "ci/**"]
   pull_request:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    name: ${{ matrix.os }} / py${{ matrix.python-version }}
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest]
         python-version: ["3.11", "3.12", "3.13"]
+        include:
+          # Windows before Python 3.13 has no os.fchmod, so test the oldest and the newest there.
+          - { os: windows-latest, python-version: "3.11" }
+          - { os: windows-latest, python-version: "3.13" }
+          - { os: macos-latest, python-version: "3.13" }
     defaults:
       run:
         working-directory: isa-terminal
@@ -28,6 +35,15 @@ jobs:
       - name: Install
         run: pip install -r requirements.txt
       - name: Offline tests
-        run: python -m pytest -q
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m pytest -q -rfE --tb=short -p no:cacheprovider 2>&1 | tee pytest.log
+      - name: Show failures as annotations
+        if: failure()
+        shell: bash
+        run: |
+          grep -E '^(FAILED|ERROR)' pytest.log | head -40 | while IFS= read -r line; do echo "::error::${line:0:400}"; done
+          tail -n 4 pytest.log | while IFS= read -r line; do echo "::notice::${line:0:300}"; done
       - name: Doctor on the shipped examples (must not report a failure)
         run: python terminal.py --doctor --config config.example.yaml
