@@ -67,6 +67,8 @@ https://github.com/user-attachments/assets/162677ce-b5cd-4fb9-90aa-af23cdb92f30
 
 ## Quick start
 
+> **New to terminals?** There is a step-by-step walkthrough with Windows tips and troubleshooting in the **[Getting started guide](docs/GETTING_STARTED.md)**.
+
 **1. Install Python 3.11 or newer** from [python.org](https://www.python.org/downloads/).
 On Windows, tick **"Add Python to PATH"** during installation.
 
@@ -148,31 +150,20 @@ in Advanced mode, so you can trace any signal back to the line that caused it.
 - Save a copy of `handbook.md` before big changes.
 - Target weights for each holding are set in `config.yaml` (the setup wizard fills them in), not the handbook.
 
-The roadmap below shows planned work towards v1.0 (subject to change).
-
 ## Roadmap
 
-### v0.3 — shipped
-- [x] **Expanded setup wizard:** a guided portfolio builder — holdings across ISA / Lifetime ISA / GIA by share count or £ value, live ticker checks (`VUAG` → `VUAG.L`, pence/pounds scaling), an optional cost basis in an ISA (required in a GIA), a running allocation total and atomic, backed-up writes.
-- [x] **Scenario & Stress Testing:** the Macro Shock Simulator (`s`) — configurable market, sector and GBP/USD shocks with historical presets, evaluated against your handbook risk caps (shipped as a modal rather than a pane).
-- [x] **UK data resilience:** per-provider circuit breakers (HTTP 429 → 5-minute cooldown), batched Twelve Data history, a SQLite price-bar cache and instant paint from cache, with a `FEED:` status badge.
-- [x] **GitHub Actions CI:** offline `pytest` on Python 3.11 – 3.13 on every push and pull request (moved up from v0.4).
-- [x] **Also shipped:** a new interactive chart, the quick-trade modal with an append-only trade ledger and decision journal, `--doctor`, versioned config with `--migrate`, and personal files kept out of git.
+The detailed, plain-English plan to v1.0 lives in **[ROADMAP.md](ROADMAP.md)**. In short:
 
-### Still planned (carried over from the original v0.3 list)
-- [ ] **Smarter broker import:** offer to add unmapped instruments to the
-  watchlist, treat return-of-capital as a cost-basis reduction, and support spin-offs.
-- [ ] **HMRC Tax-Year & Audit Exports (`--export`):** Generate formatted PDF/Excel (`.xlsx`) end-of-year packs covering ISA/LISA allowance utilisation, Section 104 CGT disposal schedules, and a timestamped log of handbook rule breaches.
-- [ ] **HMRC CGT Matching Rules:** Extend Bed & ISA calculations beyond Section 104 average cost to model **same-day** and **30-day ("bed and breakfasting")** share identification rules.
-- [ ] **UK RNS / LSE News Fallback:** Add a keyless RSS/RNS parser for UK-listed equities so `.L` company catalysts do not rely solely on `yfinance`.
-- [ ] **Expanded Broker Adapters:** Add CSV import support for **AJ Bell**, **Interactive Investor (ii)**, and **Freetrade**, alongside automated ISIN-to-ticker validation.
-
-### v0.4 — Historical Attribution, Persistence & Production Hardening
-- [ ] **SQLite Audit Ledger:** Optional migration from flat CSVs to a local SQLite database to track daily historical NAV, time-weighted return (TWRR) vs. FTSE All-World / S&P 500 benchmarks, and a full rebalance audit trail. *(v0.3 already adds a SQLite price-bar cache and an append-only `trades.csv`; this item is the daily NAV / TWRR audit history.)*
-- [ ] **Multi-Wrapper Support (2027/28 Rules):** Add support for **Junior ISAs (JISA)**, **SIPP** contribution allowances, and upcoming April 2027 UK ISA rule changes.
-- [ ] **Packaging:** `pyproject.toml` for one-command `pipx` installation (the CI half of the original item shipped in v0.3).
-- [ ] **Optional Local LLM Co-Pilot (Ollama):** Opt-in local model mode for Pane 4 narrative summaries while preserving the zero-API deterministic rule engine as the default and keeping all holdings strictly offline.
-
+| Version | In one line |
+|---|---|
+| **0.3** (current) | Stress testing, a new chart, quick trade logging, a guided setup wizard |
+| 0.3.1 | Works properly on Windows and macOS; fixes found since release |
+| 0.4 | Ready for the 2027/28 tax year (before 6 April 2027), better CGT maths, a year-end pack |
+| 0.5 | Your history over time, goals, and what fees cost you |
+| 0.6 | Bring in your data from any broker |
+| 0.7 | Easy install, browser mode, easier rule editing |
+| 0.8 – 0.9 | Groundwork for a graphical version; release candidate |
+| 1.0 | Stable, one-step install, proven across a real tax-year change |
 
 ## What's new in v0.3
 

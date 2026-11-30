@@ -147,6 +147,16 @@ Trading 212, Hargreaves Lansdown and Vanguard UK parsers are header-alias driven
 * Tests are offline by default; `RUN_LIVE=1 python -m pytest -q tests/test_live_smoke.py` exercises the real providers with your keys.
 
 ## Roadmap
-**v0.4** returns (XIRR / time-weighted vs benchmark) and dividends-received from the trade ledger, CGT with Section 104 + 30-day matching, `--as-of DATE` to rehearse the 6 April 2027 rollover (and the 2027/28 rule row), broker import inside the wizard, EUR/JPY FX layers ·
-**v0.5** report/digest output, alerts, saved custom scenarios, high-contrast & narrow-width themes ·
-**v1.0** stable schema with tested migrations, verified imports from real exports, rollover rehearsed, key handling reviewed.
+
+The detailed, plain-English plan to v1.0 lives in **[ROADMAP.md](https://github.com/Inxhil/UK-ISA-Compliance-Terminal/blob/main/ROADMAP.md)**. In short:
+
+| Version | In one line |
+|---|---|
+| **0.3** (current) | Stress testing, a new chart, quick trade logging, a guided setup wizard |
+| 0.3.1 | Works properly on Windows and macOS; fixes found since release |
+| 0.4 | Ready for the 2027/28 tax year (before 6 April 2027), better CGT maths, a year-end pack |
+| 0.5 | Your history over time, goals, and what fees cost you |
+| 0.6 | Bring in your data from any broker |
+| 0.7 | Easy install, browser mode, easier rule editing |
+| 0.8 – 0.9 | Groundwork for a graphical version; release candidate |
+| 1.0 | Stable, one-step install, proven across a real tax-year change |

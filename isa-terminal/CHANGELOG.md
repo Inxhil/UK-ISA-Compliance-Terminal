@@ -7,6 +7,9 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/); ve
 
 ## [Unreleased] — fixes heading to 0.3.1
 
+### Added
+- `ROADMAP.md` (plain-English plan to v1.0) and `docs/GETTING_STARTED.md` (step-by-step install and first-run guide), both at the repository root.
+
 ### Fixed
 - **Windows:** every file the wizard or the trade modal wrote could crash on Windows with Python 3.11 or 3.12, because `atomic_write` called
   `os.fchmod`, which only exists there from Python 3.13. It now falls back to `os.chmod`.
