@@ -362,7 +362,10 @@ def atomic_write(path: Path, text: str, *, backup: bool = True, mode: int | None
         shutil.copy2(path, path.with_suffix(path.suffix + ".bak"))
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
     try:
-        os.fchmod(fd, keep)
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, keep)
+        else:                                  # Windows before Python 3.13 has no os.fchmod
+            os.chmod(tmp, keep)
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
             fh.write(text)
             fh.flush()

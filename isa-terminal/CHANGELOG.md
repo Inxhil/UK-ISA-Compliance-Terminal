@@ -5,6 +5,14 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/); ve
 
 > v0.2 remains available on the [`v0.2` branch](https://github.com/Inxhil/UK-ISA-Compliance-Terminal/tree/v0.2); it gets bug fixes but no new features.
 
+## [Unreleased] — fixes heading to 0.3.1
+
+### Fixed
+- **Windows:** every file the wizard or the trade modal wrote could crash on Windows with Python 3.11 or 3.12, because `atomic_write` called
+  `os.fchmod`, which only exists there from Python 3.13. It now falls back to `os.chmod`.
+- `python setup_isa.py --help` crashed with a traceback (an unescaped `%` in the `--remainder-to-cash` help text).
+- Added regression tests (`tests/test_portability.py`) for both, and for `--help` on every command.
+
 ## [0.3.0] — 2026-11
 
 ### Upgrading from v0.2 (read this first — your personal files change status)

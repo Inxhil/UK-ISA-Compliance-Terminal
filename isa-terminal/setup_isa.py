@@ -753,7 +753,7 @@ def main(argv: Sequence[str] | None = None, *, root: Path | None = None, input_f
     g.add_argument("--cash", action="append", metavar="ACCOUNT:£AMOUNT", help="uninvested cash in an account (repeatable)")
     g.add_argument("--fresh", action="store_true", help="replace the sample/current portfolio and accounts (backups kept)")
     g.add_argument("--target-current", action="store_true", help="use today's weights as the target weights")
-    g.add_argument("--remainder-to-cash", action="store_true", help="assign any unallocated % to the cash reserve sleeve")
+    g.add_argument("--remainder-to-cash", action="store_true", help="assign any unallocated %% to the cash reserve sleeve")
     g.add_argument("--whole-shares", action="store_true", help="the buy planner uses whole shares only")
     g.add_argument("--no-verify", action="store_true", help="skip live ticker validation (offline use)")
     a = ap.parse_args(argv)
