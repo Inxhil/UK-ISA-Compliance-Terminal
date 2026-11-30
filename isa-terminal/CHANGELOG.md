@@ -8,6 +8,7 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/); ve
 ## [Unreleased] — fixes heading to 0.3.1
 
 ### Added
+- CI on **Windows** (Python 3.11 and 3.13) and **macOS** (3.13) as well as Linux, with failures surfaced as annotations; `.gitattributes` keeps LF line endings in every checkout.
 - `ROADMAP.md` (plain-English plan to v1.0) and `docs/GETTING_STARTED.md` (step-by-step install and first-run guide), both at the repository root.
 - `CONTRIBUTING.md`, `CLA.md` (contributor licence agreement) and a pull-request template: issues and ideas welcome, code pull requests by invitation.
 - Issue templates (bug report, broker file did not import, tax-rule correction), a CI badge and a links row at the top of the README.
@@ -17,6 +18,11 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/); ve
   `os.fchmod`, which only exists there from Python 3.13. It now falls back to `os.chmod`.
 - `python setup_isa.py --help` crashed with a traceback (an unescaped `%` in the `--remainder-to-cash` help text).
 - Added regression tests (`tests/test_portability.py`) for both, and for `--help` on every command.
+- **Windows:** `--doctor`, `--snapshot`, the setup wizard and the broker importer crashed with `UnicodeEncodeError` when their output was redirected or piped (Windows-1252 cannot encode the arrows and ticks they print). They now reopen stdout/stderr as UTF-8.
+- **Windows:** broker CSVs saved by Excel as "CSV (Comma delimited)" (Windows-1252, so `£` is the byte 0xA3) are now read; anything that is neither UTF-8 nor Windows-1252 is refused with a clear message.
+- **Windows:** a corrupt price-cache database could not be moved aside because a failed connection leaked its file handle; the handle is now closed.
+- **Windows:** `--doctor` no longer checks POSIX permission bits on `.env`, which are meaningless there.
+- Tests are now Windows-safe (explicit UTF-8, `os.devnull`, POSIX-only assertions skipped on Windows).
 
 ## [0.3.0] — 2026-11
 

@@ -21,7 +21,7 @@ This is a plan, not a promise. It is a one-person project, so most versions have
 |---|---|---|
 | 0.2 | Bug fixes only | The first public version, kept on its own branch |
 | **0.3** | **Current** | Stress testing, a new chart, quick trade logging and a guided setup wizard |
-| 0.3.1 | Next | Works properly on Windows and macOS; fixes found since release |
+| 0.3.1 | Next (mostly done) | Works properly on Windows and macOS; fixes found since release |
 | 0.4 | Before 6 April 2027 | Ready for the new tax year, and a year-end pack |
 | 0.5 | Planned | Your history over time, goals, and what fees cost you |
 | 0.6 | Planned | Bring in your data from any broker |
@@ -37,7 +37,7 @@ This is a plan, not a promise. It is a one-person project, so most versions have
 **Goal:** it works the same for everyone, whatever computer they use.
 
 **You'll get**
-- Proper support for **Windows and macOS**, tested automatically. Two bugs found since v0.3 are already fixed on `main`: file saves on Windows with Python 3.11/3.12, and `setup_isa.py --help`.
+- Proper support for **Windows and macOS**, tested automatically *(done: the full test suite now runs on Windows and macOS on every change)*. Running it on Windows found and fixed six real problems already on `main`: file saves on Windows with Python 3.11/3.12; `setup_isa.py --help`; `--doctor` and `--snapshot` crashing when their output is redirected on Windows; broker CSVs saved by Excel on Windows (Windows-1252) not importing; a leaked database handle that stopped a corrupt price cache being replaced on Windows; and `.env` permission checks that do not apply on Windows.
 - **A first run that ends with a clean health check.** Today, after the wizard, `--doctor` can warn that the cash target in `config.yaml` differs from the handbook's reserve, and a wizard run with no internet leaves the cash target at 100%. The wizard will keep them in step, or explain the difference.
 - A setup wizard that ends with **"Open the terminal now?"**, and a clear "Loading market data…" message on the first start.
 - A **privacy-safe diagnostics** option: `--doctor --share` hides amounts so you can paste the result into a bug report. (Today `--doctor` prints how much allowance you have used.)
@@ -48,7 +48,7 @@ This is a plan, not a promise. It is a one-person project, so most versions have
 
 <details><summary>Under the hood</summary>
 
-- Windows and macOS runners added to CI (today: Ubuntu only, Python 3.11–3.13). Permission checks (`.env` "mode 600") become OS-aware: on Windows they check what is meaningful there, and the docs say so plainly.
+- CI now runs on Ubuntu (Python 3.11–3.13), Windows (3.11 and 3.13) and macOS (3.13). The `.env` permission check is OS-aware: on Windows `--doctor` says it is not checked there instead of nagging about POSIX modes; the docs should still say plainly that `.env` relies on your user profile's permissions on Windows.
 - Short retry around `os.replace` for files briefly locked by antivirus or sync tools.
 - **Done when:** the full suite is green on all three systems, and a clean install of wizard-then-terminal works on Windows.
 </details>
