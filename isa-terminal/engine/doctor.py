@@ -12,6 +12,8 @@ cache / bar-store / breaker health.
 from __future__ import annotations
 
 import os
+import platform
+import re
 import shutil
 import stat
 import subprocess
@@ -172,7 +174,39 @@ def check_project(root: str | Path | None = None, *, today: date | None = None) 
 MARK = {OK: "[ OK ]", INFO: "[info]", WARN: "[WARN]", FAIL: "[FAIL]"}
 
 
-def format_report(checks: Sequence[Check]) -> str:
+_AMOUNT = re.compile(r"£\s?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?")
+
+
+def redact(text: str) -> str:
+    """Hide pound amounts and the user's home folder (it contains their account name) so a report is safe to paste publicly."""
+    text = _AMOUNT.sub("£•••", text)
+    home = str(Path.home())
+    for variant in {home, home.replace("\\", "/")}:
+        if len(variant) > 3:
+            text = text.replace(variant, "~")
+    return text
+
+
+def format_report(checks: Sequence[Check], *, share: bool = False) -> str:
+    """The doctor report. ``share=True`` adds an environment line and hides amounts and your home folder (safe for a bug report)."""
+    report = _format_report(checks)
+    if not share:
+        return report
+    head, _, rest = report.partition("\n")
+    env = f"{platform.platform()} · Python {platform.python_version()}"
+    return redact(f"{head}\n(amounts and your home folder are hidden: safe to paste into a bug report)\n{env}\n{rest}")
+
+
+def diagnostics(root: Path | None = None, *, feed: str | None = None, level: str | None = None) -> str:
+    """Privacy-safe text for a bug report: the shared doctor report plus the current data-feed state and experience level."""
+    extra = [f"feed: {feed}"] if feed else []
+    if level:
+        extra.append(f"level: {level}")
+    body = format_report(check_project(root), share=True)
+    return body if not extra else body + "\n\n" + "\n".join(extra)
+
+
+def _format_report(checks: Sequence[Check]) -> str:
     lines = [f"UK ISA Command Centre v{__version__} — doctor (offline, read-only)", ""]
     for c in checks:
         lines.append(f"{MARK[c.level]} {c.area:<8} {c.title}")
@@ -187,10 +221,10 @@ def exit_code(checks: Sequence[Check]) -> int:
     return 1 if any(c.level == FAIL for c in checks) else 0
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(argv: Sequence[str] | None = None, *, share: bool = False) -> int:
     root = Path(argv[0]) if argv else None
     checks = check_project(root)
-    print(format_report(checks))
+    print(format_report(checks, share=share))
     return exit_code(checks)
 
 

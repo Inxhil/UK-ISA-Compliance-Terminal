@@ -20,8 +20,8 @@ This is a plan, not a promise. It is a one-person project, so most versions have
 | Version | Status | In one line |
 |---|---|---|
 | 0.2 | Bug fixes only | The first public version, kept on its own branch |
-| **0.3** | **Current** | Stress testing, a new chart, quick trade logging and a guided setup wizard |
-| 0.3.1 | Next (mostly done) | Works properly on Windows and macOS; fixes found since release |
+| 0.3 | Previous | Stress testing, a new chart, quick trade logging and a guided setup wizard |
+| **0.3.1** | **Current** | Tested on Windows and macOS, a cleaner first run, privacy-safe diagnostics |
 | 0.4 | Before 6 April 2027 | Ready for the new tax year, and a year-end pack |
 | 0.5 | Planned | Your history over time, goals, and what fees cost you |
 | 0.6 | Planned | Bring in your data from any broker |
@@ -32,33 +32,36 @@ This is a plan, not a promise. It is a one-person project, so most versions have
 
 ---
 
-## v0.3.1: Solid *(next, small)*
+## v0.3.1: Solid *(code complete; see the [changelog](isa-terminal/CHANGELOG.md))*
 
-**Goal:** it works the same for everyone, whatever computer they use.
+**Goal:** it works the same for everyone, whatever computer they use, and the first run ends cleanly.
 
-**You'll get**
-- Proper support for **Windows and macOS**, tested automatically *(done: the full test suite now runs on Windows and macOS on every change)*. Running it on Windows found and fixed six real problems already on `main`: file saves on Windows with Python 3.11/3.12; `setup_isa.py --help`; `--doctor` and `--snapshot` crashing when their output is redirected on Windows; broker CSVs saved by Excel on Windows (Windows-1252) not importing; a leaked database handle that stopped a corrupt price cache being replaced on Windows; and `.env` permission checks that do not apply on Windows.
-- **A first run that ends with a clean health check.** Today, after the wizard, `--doctor` can warn that the cash target in `config.yaml` differs from the handbook's reserve, and a wizard run with no internet leaves the cash target at 100%. The wizard will keep them in step, or explain the difference.
-- A setup wizard that ends with **"Open the terminal now?"**, and a clear "Loading market data…" message on the first start.
-- A **privacy-safe diagnostics** option: `--doctor --share` hides amounts so you can paste the result into a bug report. (Today `--doctor` prints how much allowance you have used.)
-- A step-by-step [Getting started guide](docs/GETTING_STARTED.md) *(done)*.
-- Tagged downloads on GitHub (Releases) with release notes.
+**What's in it**
+- **Windows and macOS are tested automatically.** The full test suite runs on both on every change. Doing so found and fixed real problems:
+  file saves crashing on Windows with Python 3.11/3.12; `setup_isa.py --help`; `--doctor` and `--snapshot` crashing when their output is redirected on
+  Windows; broker CSVs saved by Excel on Windows not importing; a leaked database handle that stopped a corrupt price cache being replaced; and
+  `.env` permission checks that do not apply on Windows.
+- **Your handbook is always read.** A handbook saved with Windows line endings used to be ignored in favour of the defaults.
+- **A first run that ends cleanly.** The wizard offers to open the terminal, explains why the first start is loading, and offers to set the handbook's
+  cash reserve to match your cash target so `--doctor` has nothing to warn about.
+- **Privacy-safe diagnostics.** `python terminal.py --doctor --share` (and **F12** inside the app) hide amounts and your home folder, so you can paste the
+  result into a bug report.
+- **Everything around the code:** a [Getting started guide](docs/GETTING_STARTED.md), contributor files and issue templates, a docs hub, and
+  [concept briefs](docs/concepts/README.md).
 
-**Housekeeping:** branch protection on `main`, a CI status badge, automatic dependency and code-scanning alerts (Dependabot and CodeQL, both free), `CONTRIBUTING.md` and a contributor licence agreement *(drafted)*, issue templates (including "my broker file did not import"), and a one-page `docs/ARCHITECTURE.md`.
+**Known issue (priority fix in v0.4):** on Windows, arrow-key scrubbing of the chart after hovering with the mouse is sometimes ignored. It is
+intermittent, passes on Linux and macOS, and hover scrubbing itself works. Its test is marked as an expected failure on Windows until the cause is found.
 
-<details><summary>Under the hood</summary>
-
-- CI now runs on Ubuntu (Python 3.11–3.13), Windows (3.11 and 3.13) and macOS (3.13). The `.env` permission check is OS-aware: on Windows `--doctor` says it is not checked there instead of nagging about POSIX modes; the docs should still say plainly that `.env` relies on your user profile's permissions on Windows.
-- Short retry around `os.replace` for files briefly locked by antivirus or sync tools.
-- **Known issue being investigated:** on Windows, arrow-key scrubbing of the chart after hovering with the mouse is sometimes ignored. The test for it passes on Linux and macOS and is marked as an expected failure on Windows until the cause is found.
-- **Done when:** the full suite is green on all three systems, and a clean install of wizard-then-terminal works on Windows.
-</details>
+**Still to do by hand on GitHub:** create the Releases (v0.3.1, and v0.2.0 for the old line), branch protection, private vulnerability reporting, and
+Dependabot and code scanning.
 
 ## v0.4: The new tax year *(before 6 April 2027)*
 
 **Goal:** be ready when the tax year changes, and make year-end easy.
 
 **You'll get**
+- **Priority fix:** the Windows chart-scrubbing issue listed under v0.3.1.
+- **Privacy mode:** one key to hide £ amounts on screen, so you can screen-share or screenshot safely (built on a single money formatter, so nothing is missed).
 - **2027/28 rules confirmed.** They are carried forward today and clearly marked unconfirmed. Before April they are checked against official sources, and the announced lower Cash-ISA limit for under-65s is handled for anyone tracking a Cash ISA.
 - **A smooth rollover on 6 April.** Your allowance, deadline countdown and signals switch to the new year at exactly the right moment, London time.
 - **Rehearse the rollover:** run the app "as if" it were any date (`--as-of 2027-04-06`) and see exactly what changes before it happens.

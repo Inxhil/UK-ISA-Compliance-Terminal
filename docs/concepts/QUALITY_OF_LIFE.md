@@ -12,8 +12,8 @@ The five with the best value for effort, from the point of view of someone using
 
 | # | Extra | Why a user wants it | Effort | Likely version |
 |---|---|---|---|---|
-| 1 | **Privacy mode** (`p` hides £ amounts) | Screen-share, screenshot or demo the app without exposing balances. Banking apps have it, and it suits a privacy-first tool. It also makes bug-report screenshots safe. | S | 0.3.1 |
-| 2 | **"Report a problem" key** that copies privacy-safe diagnostics | One keypress produces version, OS, Python and feed state, with amounts hidden, ready to paste into an issue. Pairs with `--doctor --share`. | S | 0.3.1 |
+| 1 | **Privacy mode** (`p` hides £ amounts) | Screen-share, screenshot or demo the app without exposing balances. Banking apps have it, and it suits a privacy-first tool. It also makes bug-report screenshots safe. Needs one central money formatter first: a half-working privacy mode would give false comfort. | M | 0.4 |
+| 2 | **"Report a problem" key** that copies privacy-safe diagnostics | **Done in 0.3.1:** F12 shows version, OS, Python and feed state with amounts hidden, and `c` copies it. Pairs with `--doctor --share`. | S | 0.3.1 ✓ |
 | 3 | **Undo for a trade-log entry** | A typo in the trade modal is stressful. Append a *reversing* entry (the ledger stays append-only) and show it clearly. | S-M | 0.4 |
 | 4 | **Calendar export (.ics) of deadlines** | 5 April, LISA bonus dates, planned monthly investing. A local file you import into your own calendar; nothing goes online. | S | 0.4 |
 | 5 | **"Since you last looked" digest on launch** | New signals, cleared signals, allowance used, biggest movers since the last session. The thing you actually want when you open it monthly. Needs the v0.5 snapshots. | M | 0.5 |

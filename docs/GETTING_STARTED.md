@@ -79,6 +79,7 @@ This uses **fictional prices and a fictional portfolio** and needs no internet. 
 | `/` | Search for any ticker |
 | `s` | Stress test: "what if markets fall?" |
 | `+` | Log a trade |
+| `F12` | Report a problem: shows privacy-safe diagnostics you can copy (your amounts are hidden) |
 | `Esc` | Close a pop-up window |
 | `q` | Quit |
 
@@ -108,7 +109,7 @@ The wizard asks plain questions; **pressing Enter keeps the suggested answer**, 
 3. **Monthly investing:** how much you plan to invest each month.
 4. **API keys:** optional; press Enter to skip both.
 
-At the end it prints a summary of what it changed, then: `Next: python terminal.py`.
+At the end it prints a summary of what it changed and asks **Open the terminal now? [Y/n]**. Press Enter to start the app straight away. If your cash target differs from the cash reserve in your handbook, it also offers to set the handbook to match (press Enter to accept), so the health check has nothing to warn about.
 
 **What it creates** (all in the `isa-terminal` folder, all private to you):
 
@@ -167,7 +168,7 @@ Add them through the wizard (`python setup_isa.py`, step 4). Typing is hidden an
 
 ## Keeping things safe
 
-- `python terminal.py --doctor` runs a read-only health check of your setup and tells you what to fix. It shows **no keys**, but it **does print how much of your allowance you have used**, so look through it before pasting it anywhere public.
+- `python terminal.py --doctor` runs a read-only health check of your setup and tells you what to fix. It shows **no keys**, but it **does print how much of your allowance you have used**. To share it, use `python terminal.py --doctor --share`, which hides amounts and your home folder. Look it over before pasting it anywhere public.
 - Back up your personal files (the table in step 6) like any important document. They are deliberately not stored in Git.
 - Treat your `.env` file like a password.
 
@@ -188,11 +189,11 @@ The [changelog](../isa-terminal/CHANGELOG.md) lists what changed.
 | `ModuleNotFoundError: No module named 'textual'` | Step 4 was skipped, or your virtual environment is not active. Activate it and re-run `pip install -r requirements.txt`. |
 | The screen is scrambled or colourless | Use **Windows Terminal** (not the old Command Prompt window) and maximise it. |
 | Things are cut off | Make the window bigger (30+ rows tall; 150+ columns is best). |
-| Nothing seems to appear after the wizard | Run `python terminal.py` yourself; the wizard does not launch it. The first start shows loading placeholders for a few seconds. |
+| Nothing seems to appear after the wizard | The wizard offers to open the terminal at the end; if you said no, run `python terminal.py`. The first start shows loading placeholders and a notice for a few seconds. |
 | `FEED: DEMO` or `OFFLINE` | Check your internet connection or a firewall. `python terminal.py --live` refuses to fall back to demo data, so you will see the real error. |
 | The wizard does not recognise a ticker | Use the full ticker, such as `VUAG.L` for London-listed funds. Type the name into the search box (`/`) in the app to find it. |
-| `--doctor` warns "handbook cash sleeve differs" | Two files each hold a cash target: `cash.reserve_target_pct` in `handbook.md` and `cash_target_pct` in `config.yaml`. Make them the same number (the buy plan uses the `config.yaml` value; the handbook rule uses the other). It is a warning, not an error. |
-| Anything else | Run `python terminal.py --doctor`. If you still need help, [open an issue](https://github.com/Inxhil/UK-ISA-Compliance-Terminal/issues) and describe what you saw. **Leave out your balances and never include keys.** |
+| `--doctor` warns "handbook cash sleeve differs" | (The wizard now offers to fix this for you.) Two files each hold a cash target: `cash.reserve_target_pct` in `handbook.md` and `cash_target_pct` in `config.yaml`. Make them the same number (the buy plan uses the `config.yaml` value; the handbook rule uses the other). It is a warning, not an error. |
+| Anything else | Run `python terminal.py --doctor --share` (or press **F12** in the app): it hides your amounts and home folder. If you still need help, [open an issue](https://github.com/Inxhil/UK-ISA-Compliance-Terminal/issues/new/choose), paste that output and describe what you saw. **Never include API keys or balances.** |
 
 ## Plain-English glossary
 

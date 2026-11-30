@@ -38,6 +38,7 @@ from textual.widgets import Button, DataTable, Input, Markdown, RichLog, Select,
 from engine import DISCLAIMER, __version__
 from engine import news as newsmod
 from engine.textio import ensure_utf8_output
+from engine.doctor import diagnostics
 from engine.analyst_screener import AnalystSnapshot
 from engine.config import EXPERIENCE_LEVELS, SLEEVES, ConfigError, WatchItem, load_config
 from engine.config_edit import append_watch_item, set_experience_level
@@ -445,6 +446,13 @@ class StatusBar(Static):
         self.update(t)
 
 
+def first_start_notice(cached_state: object | None, mode: str) -> str | None:
+    """Shown once when there is no saved data to paint (a brand-new install): say why the screen is still filling in."""
+    if cached_state is not None or mode == "demo":
+        return None
+    return "First start: loading market data. This takes a few seconds; later starts paint instantly from saved data."
+
+
 class HelpScreen(ModalScreen[None]):
     BINDINGS = [Binding("escape,q,question_mark", "dismiss", "Close")]
 
@@ -460,9 +468,31 @@ class HelpScreen(ModalScreen[None]):
                      ("s", "Macro Shock Simulator: presets or custom market / sector / GBP-USD shocks vs your handbook"),
                      ("+", "log a buy, sell, deposit or withdrawal (previewed, atomic, backed up)"),
                      ("o", "sort column (pane 2) · open the selected article (pane 5)"),
-                     ("m", "monthly-cash box (pane 1)"), ("c", "Co-Pilot input (pane 4)"), ("Esc", "leave a text box"), ("?", "this help"), ("q", "quit")):
+                     ("m", "monthly-cash box (pane 1)"), ("c", "Co-Pilot input (pane 4)"), ("Esc", "leave a text box"),
+                     ("F12", "report a problem: privacy-safe diagnostics you can copy (amounts hidden)"), ("?", "this help"), ("q", "quit")):
             t.add_row(Text(k, style=f"bold {AMBER}"), Text(d, style=TEXT))
         yield Vertical(Static(Text(f"KEYBOARD  ·  v{__version__}", style=f"bold {CYAN}")), Static(t), Static(Text(f"\n{DISCLAIMER}", style=DIM)), id="help-box")
+
+
+class ReportScreen(ModalScreen[None]):
+    """Privacy-safe diagnostics for a bug report: amounts and the home folder are hidden; nothing leaves the machine unless you paste it."""
+    BINDINGS = [Binding("escape,q,f12", "dismiss", "Close"), Binding("c", "copy", "Copy")]
+
+    def __init__(self, report: str) -> None:
+        super().__init__()
+        self.report = report
+
+    def compose(self) -> ComposeResult:
+        yield Vertical(
+            Static(Text("REPORT A PROBLEM  ·  privacy-safe diagnostics", style=f"bold {CYAN}")),
+            VerticalScroll(Static(Text(self.report, style=TEXT), id="report-text"), id="report-scroll"),
+            Static(Text("\nc  copy to clipboard   ·   Esc  close   ·   then paste it into a new issue at "
+                        "github.com/Inxhil/UK-ISA-Compliance-Terminal/issues/new/choose\nLook it over first. Never add API keys, balances or account numbers.", style=DIM)),
+            id="help-box")
+
+    def action_copy(self) -> None:
+        self.app.copy_to_clipboard(self.report)
+        self.app.notify("Copied. Paste it into your bug report.", timeout=4)
 
 
 # ------------------------------------------------------------------------------------------------ application
@@ -543,6 +573,7 @@ class ISATerminal(App[None]):
     #disclaimer {{ height: 2; background: {BG}; color: {AMBER}; text-style: italic; content-align: center middle; text-align: center; border-top: solid {BORDER}; }}
     HelpScreen {{ align: center middle; background: #000000 70%; }}
     #help-box {{ width: 96; height: auto; padding: 1 2; background: {PANEL}; border: round {AMBER}; }}
+    #report-scroll {{ height: auto; max-height: 26; }}
     """
     BINDINGS = [
         Binding("1,f1", "goto('desk')", "Desk", show=False), Binding("2,f2", "goto('watch')", "Watchlist", show=False),
@@ -557,7 +588,7 @@ class ISATerminal(App[None]):
         Binding("x", "chart_focus", "Crosshair", show=False), Binding("s", "stress", "Stress test"),
         Binding("plus,equals_sign", "trade", "Log trade"),
         Binding("left", "scrub(-1)", "Scrub", show=False), Binding("right", "scrub(1)", "Scrub", show=False),
-        Binding("question_mark", "help", "Help"), Binding("q", "quit", "Quit"), Binding("escape", "blur", "Leave box", show=False),
+        Binding("question_mark", "help", "Help"), Binding("f12", "report", "Report a problem", show=False), Binding("q", "quit", "Quit"), Binding("escape", "blur", "Leave box", show=False),
     ]
 
     def __init__(self, desk: Desk, *, auto_refresh: bool = True) -> None:
@@ -820,6 +851,10 @@ class ISATerminal(App[None]):
                 first = None
             if first is not None:
                 self.call_from_thread(self._apply, first, True)
+            else:
+                msg = first_start_notice(first, getattr(self.desk, "mode", "auto"))
+                if msg:
+                    self.call_from_thread(self.notify, msg, timeout=8)
         try:
             st = self.desk.refresh(monthly_cash=cash, progress=lambda stage, i, n: self.call_from_thread(self._set_progress, f"{stage} {i}/{n}"))
         except Exception as exc:                                    # noqa: BLE001 - never let a bad file/feed kill the UI
@@ -1677,6 +1712,10 @@ class ISATerminal(App[None]):
     def action_help(self) -> None:
         self.push_screen(HelpScreen())
 
+    def action_report(self) -> None:
+        st = self.state
+        self.push_screen(ReportScreen(diagnostics(self.desk.config_path.parent, feed=st.status.feed if st is not None else None, level=self.level)))
+
 
 # ------------------------------------------------------------------------------------------------ CLI
 def main(argv: Sequence[str] | None = None) -> int:
@@ -1689,11 +1728,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--snapshot", action="store_true", help="print the weekly memo and exit (no UI)")
     ap.add_argument("--level", choices=EXPERIENCE_LEVELS, help="override ui.experience_level for this run")
     ap.add_argument("--doctor", action="store_true", help="offline health check of config, data files, keys (names only) and git-privacy; exit 1 on a failure")
+    ap.add_argument("--share", action="store_true", help="with --doctor: hide £ amounts and your home folder so the output is safe to paste into a bug report")
     ap.add_argument("--migrate", action="store_true", help="upgrade config.yaml to the current schema (keeps comments; writes a .bak) and exit")
     a = ap.parse_args(argv)
+    if a.share and not a.doctor:
+        ap.error("--share only works together with --doctor")
     if a.doctor:
         from engine.doctor import main as doctor_main
-        return doctor_main([str(Path(a.config).resolve().parent)] if a.config else None)
+        return doctor_main([str(Path(a.config).resolve().parent)] if a.config else None, share=a.share)
     if a.migrate:
         from engine.migrate import main as migrate_main
         return migrate_main([a.config] if a.config else None)

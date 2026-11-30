@@ -91,3 +91,55 @@ def test_commands_survive_a_windows_1252_stdout(argv):
     r = subprocess.run([sys.executable, *argv], cwd=ROOT, capture_output=True, env=env, timeout=120)
     assert r.returncode == 0, r.stderr.decode("utf-8", "replace")[-400:]
     assert b"Traceback" not in r.stderr and len(r.stdout) > 100
+
+
+def test_set_handbook_cash_reserve_is_a_single_validated_comment_preserving_edit(tmp_path):
+    from engine.config import load_handbook_rules
+    from engine.config_edit import set_handbook_cash_reserve
+    src = (ROOT / "handbook.md").read_bytes().replace(b"\n", b"\r\n")                # Windows line endings survive
+    hb = tmp_path / "handbook.md"
+    hb.write_bytes(src)
+    assert set_handbook_cash_reserve(hb, 8.5) == 5.0
+    after = hb.read_bytes()
+    assert load_handbook_rules(hb).cash.reserve_target_pct == 8.5 and (tmp_path / "handbook.md.bak").read_bytes() == src
+    assert after.count(b"\r\n") == src.count(b"\r\n") and len(after.splitlines()) == len(src.splitlines())        # nothing else moved
+    assert b"max_cash_drag_pct: 8" in after
+
+
+def test_set_handbook_cash_reserve_refuses_bad_input_and_example_files(tmp_path):
+    from engine.config import ConfigError
+    from engine.config_edit import set_handbook_cash_reserve
+    hb = tmp_path / "handbook.md"
+    hb.write_bytes((ROOT / "handbook.md").read_bytes())
+    with pytest.raises(ConfigError):
+        set_handbook_cash_reserve(hb, 150)
+    with pytest.raises(ConfigError):
+        set_handbook_cash_reserve(hb.with_name("handbook.example.md"), 5)
+    assert hb.read_bytes() == (ROOT / "handbook.md").read_bytes() and not (tmp_path / "handbook.md.bak").exists()
+
+
+def test_a_handbook_with_windows_line_endings_is_read_not_silently_replaced_by_defaults():
+    """CRLF line endings made the rules block unmatchable, so the parser quietly used the defaults instead of the user's numbers."""
+    from engine.config import parse_handbook_rules
+    text = (ROOT / "handbook.md").read_text(encoding="utf-8").replace("max_single_position_pct: 15", "max_single_position_pct: 11")
+    assert parse_handbook_rules(text).position.max_single_position_pct == 11
+    assert parse_handbook_rules(text.replace("\n", "\r\n")).position.max_single_position_pct == 11
+    assert parse_handbook_rules(text.replace("\n", "\r")).position.max_single_position_pct == 11
+
+
+def test_redact_hides_amounts_and_the_home_folder(monkeypatch):
+    from pathlib import PureWindowsPath
+    from engine.doctor import redact
+    assert redact("used £12,500.00 of £20,000, cash £ 1,234.5 and £5") == "used £••• of £•••, cash £••• and £•••"
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: PureWindowsPath("C:/Users/Alice")))
+    assert redact(r"cache at C:\Users\Alice\proj\.cache and C:/Users/Alice/proj") == r"cache at ~\proj\.cache and ~/proj"
+
+
+def test_doctor_share_is_safe_to_paste_and_share_needs_doctor():
+    r = subprocess.run([sys.executable, "terminal.py", "--doctor", "--share", "--config", "config.example.yaml"], cwd=ROOT, capture_output=True, text=True,
+                       encoding="utf-8", timeout=120)
+    assert r.returncode == 0 and "safe to paste" in r.stdout and "£•••" in r.stdout
+    import re
+    assert not re.search(r"£\s?[0-9]", r.stdout) and str(Path.home()) not in r.stdout
+    bad = subprocess.run([sys.executable, "terminal.py", "--share"], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert bad.returncode == 2 and "--share only works together with --doctor" in bad.stderr

@@ -668,14 +668,30 @@ def run_portfolio_builder(root: Path, *, answers: Mapping[str, Any] | None = Non
     if kept:
         res.warnings.append("kept sample account(s) " + ", ".join(sorted(kept)) + " because contributions.csv still refers to them")
     res.actions.append("target weights saved; " + allocation_status(targets, cash_pct).line)
-    try:
-        from engine.config import load_handbook_rules
-        hb = load_handbook_rules(cfg.handbook_path).cash.reserve_target_pct
-        if abs(hb - cash_pct) > 1e-9:
-            res.warnings.append(f"your cash sleeve is {cash_pct:g}% but handbook.md says cash.reserve_target_pct {hb:g}% — the buy plan uses {cash_pct:g}%, "
-                                f"rule R-CSH-01 uses {hb:g}%. The handbook is yours, so it was not changed; make them agree.")
-    except ConfigError:
-        pass
+    if isa_tickers and not targets and cash_pct >= 99.99:
+        res.warnings.append("no target weights were set (usually because live prices were unavailable), so your cash target is 100% and the buy plan will not "
+                            "invest anything yet. Set targets in config.yaml, or run the wizard again with an internet connection.")
+    else:
+        try:
+            from engine.config import load_handbook_rules
+            from engine.config_edit import set_handbook_cash_reserve
+            hbr = load_handbook_rules(cfg.handbook_path).cash
+            hb = hbr.reserve_target_pct
+            if abs(hb - cash_pct) > 1e-9:
+                sync = bool(ans.get("sync_handbook")) if scripted else _yes(input_fn(
+                    f"\n   Your handbook's cash rule (R-CSH-01) says {hb:g}%, but your cash target is {cash_pct:g}%. "
+                    f"Set the handbook to {cash_pct:g}% so they agree? [Y/n]: ") or "y")
+                if sync:
+                    set_handbook_cash_reserve(cfg.handbook_path, cash_pct)
+                    res.actions.append(f"handbook.md cash.reserve_target_pct {hb:g}% → {cash_pct:g}% to match your cash target (previous file kept as .bak)")
+                    if cash_pct > hbr.max_cash_drag_pct:
+                        res.warnings.append(f"{cash_pct:g}% is above your handbook's max_cash_drag_pct ({hbr.max_cash_drag_pct:g}%), so rule R-CSH-01 will flag "
+                                            "cash as excess until some is invested.")
+                else:
+                    res.warnings.append(f"your cash target is {cash_pct:g}% but handbook.md says cash.reserve_target_pct {hb:g}% — the buy plan uses {cash_pct:g}%, "
+                                        f"rule R-CSH-01 uses {hb:g}%. The handbook was not changed; make them agree (or re-run with --sync-handbook).")
+        except (ConfigError, OSError) as exc:
+            res.warnings.append(f"could not compare or update the handbook cash reserve: {str(exc)[:140]}")
     if whole is not None:
         res.actions.append("whole-share orders: " + ("on" if whole else "off"))
     say("")
@@ -732,11 +748,20 @@ def builder_answers(a: argparse.Namespace) -> dict[str, Any] | None:
         ans["remainder_to_cash"] = True
     if a.whole_shares:
         ans["whole_shares"] = True
+    if a.sync_handbook:
+        ans["sync_handbook"] = True
     return ans
 
 
+def launch_terminal(root: Path) -> int:
+    """Start the full-screen terminal in the same console and return its exit code."""
+    import subprocess
+    return subprocess.call([sys.executable, str(Path(root) / "terminal.py")], cwd=str(root))
+
+
 def main(argv: Sequence[str] | None = None, *, root: Path | None = None, input_fn: Callable[[str], str] = input,
-         getpass_fn: Callable[[str], str] = getpass.getpass, out: Callable[[str], None] = print, market: Any | None = None) -> int:
+         getpass_fn: Callable[[str], str] = getpass.getpass, out: Callable[[str], None] = print, market: Any | None = None,
+         launch_fn: Callable[[Path], int] = launch_terminal, offer_launch: bool | None = None) -> int:
     ensure_utf8_output()
     ap = argparse.ArgumentParser(description="First-run wizard for the UK ISA Command Centre. " + DISCLAIMER)
     ap.add_argument("--non-interactive", action="store_true", help="never prompt; use only the flags below")
@@ -757,6 +782,7 @@ def main(argv: Sequence[str] | None = None, *, root: Path | None = None, input_f
     g.add_argument("--target-current", action="store_true", help="use today's weights as the target weights")
     g.add_argument("--remainder-to-cash", action="store_true", help="assign any unallocated %% to the cash reserve sleeve")
     g.add_argument("--whole-shares", action="store_true", help="the buy planner uses whole shares only")
+    g.add_argument("--sync-handbook", action="store_true", help="set the handbook's cash reserve (R-CSH-01) to the cash target chosen here")
     g.add_argument("--no-verify", action="store_true", help="skip live ticker validation (offline use)")
     a = ap.parse_args(argv)
     ans: dict[str, Any] = {}
@@ -789,6 +815,15 @@ def main(argv: Sequence[str] | None = None, *, root: Path | None = None, input_f
     except (KeyboardInterrupt, EOFError):
         print("\nsetup cancelled — nothing further was changed.", file=sys.stderr)
         return 130
+    # the wizard only prepares your files; offer to open the terminal so the first run is one step, not two (interactive terminals only)
+    if offer_launch is None:
+        offer_launch = bool(sys.stdin and sys.stdin.isatty() and sys.stdout and sys.stdout.isatty())
+    if interactive and offer_launch:
+        try:
+            if _yes(input_fn("Open the terminal now? [Y/n]: ") or "y"):
+                return launch_fn(root)
+        except (KeyboardInterrupt, EOFError):
+            print("\n(not opening the terminal — run `python terminal.py` whenever you are ready)")
     return 0
 
 

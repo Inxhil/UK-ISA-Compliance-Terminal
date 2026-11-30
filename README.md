@@ -3,7 +3,7 @@
 
 [![tests](https://github.com/Inxhil/UK-ISA-Compliance-Terminal/actions/workflows/tests.yml/badge.svg)](https://github.com/Inxhil/UK-ISA-Compliance-Terminal/actions/workflows/tests.yml)
 
-**[Getting started](docs/GETTING_STARTED.md)** · **[Roadmap](ROADMAP.md)** · **[Contributing](CONTRIBUTING.md)** · **[Security](SECURITY.md)** · [Changelog](isa-terminal/CHANGELOG.md)
+**[Getting started](docs/GETTING_STARTED.md)** · **[Docs](docs/README.md)** · **[Roadmap](ROADMAP.md)** · **[Contributing](CONTRIBUTING.md)** · **[Security](SECURITY.md)** · [Changelog](isa-terminal/CHANGELOG.md)
 
 A local, dark-mode, Bloomberg-style terminal for managing a UK Stocks & Shares ISA against **your own written handbook**.
 Free data only (Twelve Data / Finnhub free tiers if you add keys, Yahoo Finance always, Bank of England for the gilt yield).
@@ -109,6 +109,7 @@ Press `?` inside the app for help, or `q` to quit.
 python terminal.py --level beginner   # override the saved experience level for one run
 python terminal.py --snapshot         # print the weekly memo and exit
 python terminal.py --doctor           # offline health check: config, data files, keys (names only), git privacy
+python terminal.py --doctor --share   # the same, with £ amounts and your home folder hidden: safe to paste into a bug report
 python terminal.py --migrate          # upgrade an older config.yaml to the current layout (keeps comments, writes a .bak)
 python -m pytest -q                   # run the 900+ offline tests
 ```

@@ -137,7 +137,12 @@ def _build(cls: type, data: dict[str, Any] | None, where: str):
 
 
 def parse_handbook_rules(markdown: str) -> HandbookRules:
-    """Extract and validate the ```yaml handbook-rules``` block. Missing block => defaults."""
+    """Extract and validate the ```yaml handbook-rules``` block. Missing block => defaults.
+
+    Line endings are normalised first: a handbook saved with Windows (CRLF) endings used to match no rules block at all, so every
+    number you had written was silently replaced by the defaults.
+    """
+    markdown = markdown.replace("\r\n", "\n").replace("\r", "\n")
     m = _RULES_BLOCK.search(markdown)
     if not m:
         return HandbookRules()

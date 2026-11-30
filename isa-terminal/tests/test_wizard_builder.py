@@ -363,6 +363,7 @@ def test_a_guided_conversation_end_to_end(proj):
         "",                                         # no more accounts
         "",                                         # use today's weights as targets (default yes)
         "n",                                        # not whole-shares-only
+        "",                                         # "Set the handbook to match your cash target?" (default yes)
     ])
     res = W.run_portfolio_builder(proj, interactive=True, input_fn=t.input, out=t.say, now=NOW, mi=FakeMI())
     txt = t.text
@@ -377,6 +378,9 @@ def test_a_guided_conversation_end_to_end(proj):
     cfg = load_config(proj / "config.yaml")
     assert set(cfg.accounts) == {"T212_ISA", "HL_GIA"} and cfg.fractional_shares is True and res.fresh
     assert abs(sum(w.target_weight_pct for w in cfg.watchlist) + cfg.cash_target_pct - 100) < 1e-9 and set(cfg.targets) == {"VUAG.L", "AZN.L"}
+    from engine.config import load_handbook_rules
+    assert load_handbook_rules(proj / "handbook.md").cash.reserve_target_pct == cfg.cash_target_pct          # the handbook now agrees
+    assert (proj / "handbook.md.bak").exists() and "Set the handbook to" in t.text
 
 
 def test_a_gia_holding_needs_its_cost_or_is_left_out_on_request(proj):
@@ -405,11 +409,26 @@ def test_over_100_in_a_typed_allocation_asks_again_then_offers_the_remainder_to_
               "70", "50",                           # 120% -> rejected, start again
               "40", "30",                           # 70% -> the remainder question
               "y",                                  # assign the remaining 30% to cash
-              "n"])                                 # not whole shares only
+              "n",                                  # not whole shares only
+              "n"])                                 # do NOT set the handbook to match
     res = W.run_portfolio_builder(proj, interactive=True, input_fn=t.input, out=t.say, now=NOW, mi=FakeMI())
     assert "that's more than 100%" in t.text and "Allocated: 70% / 100%" in t.text and "OVER by 20%" in t.text
     assert res.cash_pct == 30 and res.targets == {"VUAG.L": 40.0, "VWRP.L": 30.0}
     assert load_config(proj / "config.yaml").cash_target_pct == 30
+    assert not (proj / "handbook.md.bak").exists() and any("The handbook was not changed" in w for w in res.warnings)
+
+
+def test_sync_handbook_flag_sets_the_cash_reserve_and_warns_when_it_exceeds_the_drag_limit(proj):
+    res = run(proj, **BASE, targets={"VUAG.L": 40, "AZN.L": 20, "VWRP.L": 10}, remainder_to_cash=True, sync_handbook=True)
+    from engine.config import load_handbook_rules
+    assert load_handbook_rules(proj / "handbook.md").cash.reserve_target_pct == res.cash_pct and (proj / "handbook.md.bak").exists()
+    assert any("handbook.md cash.reserve_target_pct 5% →" in a for a in res.actions)
+    assert any("max_cash_drag_pct" in w for w in res.warnings)                  # 30% cash is above the 8% drag limit
+
+
+def test_no_targets_and_no_prices_is_explained_not_left_as_a_silent_100_percent_cash(proj):
+    res = run(proj, **BASE)                                                      # no `targets`: nothing to derive weights from
+    assert res.cash_pct == 100 and any("no target weights were set" in w and "100%" in w for w in res.warnings)
 
 
 # ------------------------------------------------------------------------------------------------ keys + writes

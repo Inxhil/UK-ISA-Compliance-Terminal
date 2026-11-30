@@ -5,9 +5,14 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/); ve
 
 > v0.2 remains available on the [`v0.2` branch](https://github.com/Inxhil/UK-ISA-Compliance-Terminal/tree/v0.2); it gets bug fixes but no new features.
 
-## [Unreleased] — fixes heading to 0.3.1
+## [0.3.1] — 2026-11
 
 ### Added
+- **The setup wizard offers to open the terminal** when it finishes (`Open the terminal now? [Y/n]`), and the first start on a brand-new install says why it is still loading.
+- **The wizard offers to set the handbook's cash reserve to match your cash target** (`--sync-handbook` does the same in scripted use), so a fresh setup no longer ends with a `--doctor` warning. If no target weights could be set, it now says so and explains the 100% cash target.
+- **`python terminal.py --doctor --share`** hides £ amounts and your home folder (it contains your account name) and adds OS and Python versions, so the output is safe to paste into a bug report.
+- **F12 inside the app** shows the same privacy-safe diagnostics, with feed state and level, and `c` copies them to the clipboard.
+- `docs/README.md`, a documentation hub linking every guide, policy and concept brief.
 - Concept briefs in `docs/concepts/` (vision, Learn section, ISA-layer features, quality-of-life extras): ideas under study, nothing scheduled.
 - CI on **Windows** (Python 3.11 and 3.13) and **macOS** (3.13) as well as Linux, with failures surfaced as annotations; `.gitattributes` keeps LF line endings in every checkout.
 - `ROADMAP.md` (plain-English plan to v1.0) and `docs/GETTING_STARTED.md` (step-by-step install and first-run guide), both at the repository root.
@@ -15,6 +20,7 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/); ve
 - Issue templates (bug report, broker file did not import, tax-rule correction), a CI badge and a links row at the top of the README.
 
 ### Fixed
+- **A handbook saved with Windows (CRLF) line endings was silently ignored:** the rules block was not matched, so the defaults replaced every number you had written. Line endings are now normalised before parsing.
 - **Windows:** every file the wizard or the trade modal wrote could crash on Windows with Python 3.11 or 3.12, because `atomic_write` called
   `os.fchmod`, which only exists there from Python 3.13. It now falls back to `os.chmod`.
 - `python setup_isa.py --help` crashed with a traceback (an unescaped `%` in the `--remainder-to-cash` help text).
@@ -24,6 +30,10 @@ All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/); ve
 - **Windows:** a corrupt price-cache database could not be moved aside because a failed connection leaked its file handle; the handle is now closed.
 - **Windows:** `--doctor` no longer checks POSIX permission bits on `.env`, which are meaningless there.
 - Tests are now Windows-safe (explicit UTF-8, `os.devnull`, POSIX-only assertions skipped on Windows).
+
+### Known issues
+- **Windows: arrow-key scrubbing of the chart after hovering with the mouse is sometimes ignored.** It is intermittent: the same test passes on some CI runs and fails on others, and it passes on Linux and macOS. Hover scrubbing itself works. The test is marked as an expected failure on Windows so it cannot mislead, and finding the cause is a **priority fix for v0.4**.
+- Privacy mode (hiding £ amounts on screen) is planned for v0.4: it needs one central money formatter first, because a half-working privacy mode would be worse than none.
 
 ## [0.3.0] — 2026-11
 

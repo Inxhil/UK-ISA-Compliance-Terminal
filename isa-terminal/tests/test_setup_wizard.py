@@ -202,3 +202,39 @@ def test_wizard_never_writes_into_the_real_project(proj):
     real_env = ROOT / ".env"                      # git-ignored, so absent on a fresh checkout / unzip
     leaked = real_env.exists() and "td0123456789" in real_env.read_text()
     assert {p: p.stat().st_mtime for p in real} == real and not leaked
+
+
+# ------------------------------------------------------------------------------------------- "Open the terminal now?"
+def _wizard_args():
+    return ["--level", "beginner", "--remaining", "7500", "--monthly", "500"]
+
+
+def test_the_wizard_offers_to_open_the_terminal_and_does_so_on_enter(proj):
+    seen = []
+    s = Script(typed=["n", "", "", "", ""], hidden=["", ""])                 # builder? n; level.. all Enter; then "Open now?" Enter = yes
+    rc = W.main([], root=proj, input_fn=s.input, getpass_fn=s.getpass, out=s.say, launch_fn=lambda r: seen.append(r) or 0, offer_launch=True)
+    assert rc == 0 and seen == [proj] and any("Open the terminal now?" in p for p in s.prompts)
+
+
+def test_declining_does_not_launch_and_non_interactive_never_asks(proj):
+    seen = []
+    s = Script(typed=["n", "", "", "", "n"], hidden=["", ""])
+    assert W.main([], root=proj, input_fn=s.input, getpass_fn=s.getpass, out=s.say, launch_fn=lambda r: seen.append(r) or 0, offer_launch=True) == 0
+    assert seen == []
+    rc = W.main(["--non-interactive", *_wizard_args()], root=proj, input_fn=lambda p: pytest.fail("must not prompt"), out=lambda s_: None,
+                launch_fn=lambda r: seen.append(r) or 0, offer_launch=True)
+    assert rc == 0 and seen == []
+
+
+def test_without_a_real_terminal_the_wizard_does_not_ask_at_all(proj):
+    s = Script(typed=["n", "", "", ""], hidden=["", ""])                       # pytest has no TTY: no extra prompt is consumed
+    assert W.main([], root=proj, input_fn=s.input, getpass_fn=s.getpass, out=s.say) == 0
+    assert not any("Open the terminal now?" in p for p in s.prompts)
+
+
+def test_the_launcher_runs_terminal_py_in_the_project_folder(proj, monkeypatch):
+    import subprocess
+    calls = []
+    monkeypatch.setattr(subprocess, "call", lambda cmd, cwd=None: calls.append((cmd, cwd)) or 7)
+    assert W.launch_terminal(proj) == 7
+    assert calls[0][0][1].endswith("terminal.py") and calls[0][1] == str(proj)

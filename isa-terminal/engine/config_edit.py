@@ -18,7 +18,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
-from engine.config import EXPERIENCE_LEVELS, SLEEVES, VALID_KINDS, ConfigError, load_config
+from engine.config import EXPERIENCE_LEVELS, SLEEVES, VALID_KINDS, ConfigError, load_config, parse_handbook_rules
 
 _TOP_KEY = re.compile(r"^[A-Za-z_][\w-]*\s*:")
 Edit = Callable[[list[str]], list[str]]
@@ -52,6 +52,42 @@ def _write_validated(path: Path, lines: list[str]) -> None:
         if os.path.exists(tmp):
             os.unlink(tmp)
         raise
+
+
+_RESERVE_LINE = re.compile(r"^(\s*reserve_target_pct:[ \t]*)([0-9]+(?:\.[0-9]+)?)(.*)$", re.M)
+
+
+def set_handbook_cash_reserve(path: str | Path, pct: float) -> float:
+    """Set ``cash.reserve_target_pct`` in handbook.md and return the previous value.
+
+    A single-line, comment-preserving edit (line endings are kept byte for byte). The new text is validated by parsing it BEFORE
+    anything is written; the write is atomic and the old file is kept as ``handbook.md.bak``.
+    """
+    path = Path(path)
+    refuse_example(path)
+    if not (0.0 <= float(pct) <= 100.0):
+        raise ConfigError(f"cash reserve must be between 0 and 100, got {pct:g}")
+    text = path.read_bytes().decode("utf-8")
+    found = _RESERVE_LINE.findall(text)
+    if len(found) != 1:
+        raise ConfigError("handbook.md: expected exactly one `reserve_target_pct:` line in the handbook-rules block")
+    old = float(found[0][1])
+    new_text = _RESERVE_LINE.sub(lambda m: f"{m.group(1)}{float(pct):g}{m.group(3)}", text, count=1)
+    if abs(parse_handbook_rules(new_text).cash.reserve_target_pct - float(pct)) > 1e-9:
+        raise ConfigError("handbook.md: the edited rules did not parse to the expected value; nothing was written")
+    shutil.copy2(path, path.with_suffix(path.suffix + ".bak"))
+    fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(new_text.encode("utf-8"))
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+    return old
 
 
 def edit_many(path: str | Path, *edits: Edit) -> None:

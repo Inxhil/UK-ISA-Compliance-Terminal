@@ -327,3 +327,9 @@ def test_cli_reports_config_errors(tmp_path, capsys):
     (tmp_path / "c.yaml").write_text("cash_target_pct: 5\nwatchlist:\n  - {ticker: A, target_weight_pct: 50}\n")
     assert terminal.main(["--demo", "--snapshot", "--config", str(tmp_path / "c.yaml")]) == 2
     assert "sum to 100" in capsys.readouterr().err
+
+
+def test_first_start_notice_only_when_there_is_nothing_saved_to_paint():
+    assert "First start" in terminal.first_start_notice(None, "auto") and "First start" in terminal.first_start_notice(None, "live")
+    assert terminal.first_start_notice(object(), "auto") is None            # saved data painted instantly: nothing to explain
+    assert terminal.first_start_notice(None, "demo") is None                # demo data is instant

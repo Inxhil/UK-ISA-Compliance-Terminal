@@ -472,3 +472,18 @@ def test_loading_skeletons_fill_the_desk_until_the_first_state_lands(proj):
             await pilot.pause(2.5)
             assert app.state is not None and not any(ch in txt(app.query_one("#strip", Static)) for ch in "░▒▓")
     asyncio.run(go())
+
+
+# ------------------------------------------------------------------------------------------------ report a problem (F12)
+def test_f12_opens_privacy_safe_diagnostics_and_c_copies_them(proj):
+    async def sc(app, pilot):
+        await pilot.press("f12"); await pilot.pause(0.6)
+        assert isinstance(app.screen, terminal.ReportScreen)
+        rep = app.screen.report
+        assert "safe to paste" in rep and "feed: " in rep and "level: " in rep
+        assert not re.search(r"£\s?[0-9]", rep) and str(Path.home()) not in rep                 # no amounts, no home folder
+        await pilot.press("c"); await pilot.pause(0.3)                                             # copy must not crash
+        await pilot.press("escape"); await pilot.pause(0.3)
+        assert not isinstance(app.screen, terminal.ReportScreen)
+    run(proj, sc)
+
