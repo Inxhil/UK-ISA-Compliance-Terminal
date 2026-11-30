@@ -44,7 +44,7 @@ This is a plan, not a promise. It is a one-person project, so most versions have
 - A step-by-step [Getting started guide](docs/GETTING_STARTED.md) *(done)*.
 - Tagged downloads on GitHub (Releases) with release notes.
 
-**Housekeeping:** branch protection on `main`, a CI status badge, automatic dependency and code-scanning alerts (Dependabot and CodeQL, both free), `CONTRIBUTING.md` (including how outside contributions are licensed), issue templates (including "my broker file did not import"), and a one-page `docs/ARCHITECTURE.md`.
+**Housekeeping:** branch protection on `main`, a CI status badge, automatic dependency and code-scanning alerts (Dependabot and CodeQL, both free), `CONTRIBUTING.md` and a contributor licence agreement *(drafted)*, issue templates (including "my broker file did not import"), and a one-page `docs/ARCHITECTURE.md`.
 
 <details><summary>Under the hood</summary>
 
@@ -181,7 +181,7 @@ v1.0 ships only when **all** of these are true:
 
 **Will it leave Python?** There is no plan to. The engine stays in Python; a graphical version, if built, would sit on top of the same engine.
 
-**Can I help?** Yes:
+**Can I help?** Yes. Issues and ideas are very welcome; code pull requests are by invitation while the contributor agreement is in place (see [CONTRIBUTING.md](CONTRIBUTING.md)). In particular:
 - *Broker file not importing?* The app prints the column headers it saw. Open an issue with **just that header row**: no transactions, amounts or account details.
 - *Spotted a tax-rule mistake?* Open an issue and cite the official source.
 - *Security problem?* Please do not open a public issue; see [`SECURITY.md`](SECURITY.md).
