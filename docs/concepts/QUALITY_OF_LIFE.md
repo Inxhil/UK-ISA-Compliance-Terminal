@@ -4,7 +4,7 @@
 
 > **Quantitative modelling and personal handbook tool only. Not FCA-regulated financial advice.**
 
-Small, practical features that a user would notice and appreciate. Ranked by value for effort, written from a user's seat, and all consistent with local-first and privacy. **Effort:** S = days, M = a week or two, L = longer.
+Small, practical features that a user would notice and appreciate. Ranked by value for effort, written from a user's seat, and all consistent with local-first and privacy. (Sixteen items; the last is a safety net rather than a convenience.) **Effort:** S = days, M = a week or two, L = longer.
 
 ## Top picks
 
@@ -32,6 +32,7 @@ The five with the best value for effort, from the point of view of someone using
 | 13 | **Guided tour on demo data** | A first-run walkthrough that teaches the screens using the fictional portfolio. Pairs with the welcome checklist. | S-M | 0.7 |
 | 14 | **Dividend calendar** | Expected pay dates and amounts across holdings. | M | Later |
 | 15 | **`--json` output and a shell-prompt snippet** | For power users: allowance remaining in your prompt or a script. Falls out of the v0.8 data-format work. | S | 0.8 |
+| 16 | **Tax-rules freshness banner** | Shows "tax rules verified up to: <date>" and a prominent notice when the current tax year's figures are still unconfirmed or have not been reviewed for a long time. A safety net so the app can never silently run on stale rules, even if updates slow down. | S | 0.4 |
 
 ## Principles for any extra
 

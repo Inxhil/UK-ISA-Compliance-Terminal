@@ -19,7 +19,7 @@ Later, possibly: people with a side business or a company who want tax planning 
 
 - **Not a trading platform:** no order execution, no broker connection.
 - **Not a personal-recommendation service:** signals and estimates only.
-- **Not hosted:** no accounts, no cloud storage of user data. (If this ever changes it is a new product with a new risk assessment, not a feature.)
+- **Not hosted, in this edition:** the terminal edition never needs an account or a cloud service. A separate, strictly optional connected edition is studied under [Editions](#editions) below; it is not a feature of this one.
 - **Not accounting or tax filing software, for now.** HMRC-recognised software and bookkeeping accuracy are a different league of risk.
 - **Not mobile.**
 
@@ -38,6 +38,25 @@ personal files    config · holdings · trades · journal · .env   (never leave
 **What a module provides:** commands (function codes), panes, rules with IDs, tax constants (with sources), Learn lessons, and tests. A module may not make a network call except through the data layer.
 
 **What exists already:** the engine is UI-independent and `Desk` is a clean view layer. Roadmap v0.8 formalises the seam. Textual has a built-in command palette, so the command bar is a small spike, not a rebuild.
+
+## Editions
+
+The project could one day exist in two editions. **The local edition is the project; the connected edition is only a possibility.**
+
+| | **Local edition** (today) | **Connected edition** (concept only) |
+|---|---|---|
+| Where your data lives | On your computer only | You choose: still local, or optionally synced |
+| Account needed | Never | Only if you switch on an online feature |
+| Works offline | Always | Local features always do |
+| Status | The open-source terminal; stays first-class | A separate product, evaluated after v1.0 |
+
+**Ground rules if a connected edition is ever built:**
+- **Strictly opt-in and never required.** The local edition keeps every feature that works without a server, and is never degraded to push people towards another edition.
+- **One shared core, not a copy.** Both editions would depend on the same engine library, so a tax-rule fix is made once. Copying the engine into a second codebase would mean fixing tax logic twice and risking the two disagreeing.
+- **Cheapest benefits first, with no servers of ours:** end-to-end-encrypted sync of your personal files through storage you choose (your own cloud folder or a tool such as Syncthing), and encrypted backups. A hosted service would come last, if at all.
+- **A hosted service is a different kind of project.** It brings UK GDPR duties (and possibly registration with the ICO), security and breach responsibilities, running costs, licensing for market data shown to many users, and a closer regulatory perimeter. It needs its own risk assessment and the gate below.
+
+**Gate for any connected edition:** v1.0 shipped; evidence that users want it; a legal read (data protection and the FCA perimeter); a threat model; a data-licensing answer; and a cost model.
 
 ## The "business" direction (open on purpose)
 
@@ -72,7 +91,7 @@ We keep this slot open and score candidates when there is real user signal. **Pr
 Stop and record the reason if any of these happens:
 - A spike takes more than **twice** its estimate.
 - A needed data source forbids this use, or needs a paid plan.
-- The idea needs a **hosted service** to work.
+- The local edition would come to **depend on** a hosted service, or is degraded to favour another edition.
 - Legal advice says the feature looks like regulated advice and cannot be reworded.
 - The work puts the v0.4 tax-year deadline or the v1.0 criteria at risk.
 - After a fair trial, nobody uses it.
