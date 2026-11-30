@@ -1,6 +1,7 @@
 """Headless Textual tests (demo data, no network). Uses asyncio.run so no pytest plugin is required."""
 import asyncio
 import os
+import time
 import shutil
 from datetime import datetime
 from pathlib import Path
@@ -122,16 +123,24 @@ def test_keyboard_navigation_between_panes(project):
     run(project, sc)
 
 
+async def until(pilot, cond, timeout=3.0):
+    """Wait for a UI condition instead of sleeping a fixed time (focus changes land later on slow Windows runners)."""
+    end = time.monotonic() + timeout
+    while time.monotonic() < end and not cond():
+        await pilot.pause(0.1)
+    return cond()
+
+
 def test_escape_leaves_a_text_box_and_c_enters_the_copilot(project):
     async def sc(app, pilot):
-        await pilot.press("c"); await pilot.pause(0.4)
-        assert app.query_one(TabbedContent).active == "hb" and app.focused.id == "cp-input"
-        await pilot.press("escape"); await pilot.pause(0.1)
-        assert app.focused is None or app.focused.id != "cp-input"
-        await pilot.press("2"); await pilot.pause(0.1)
-        assert app.query_one(TabbedContent).active == "watch"
-        await pilot.press("m"); await pilot.pause(0.4)
-        assert app.focused.id == "cash"
+        await pilot.press("c")
+        assert await until(pilot, lambda: app.query_one(TabbedContent).active == "hb" and app.focused is not None and app.focused.id == "cp-input")
+        await pilot.press("escape")
+        assert await until(pilot, lambda: app.focused is None or app.focused.id != "cp-input")
+        await pilot.press("2")
+        assert await until(pilot, lambda: app.query_one(TabbedContent).active == "watch")
+        await pilot.press("m")
+        assert await until(pilot, lambda: app.focused is not None and app.focused.id == "cash")
     run(project, sc)
 
 
