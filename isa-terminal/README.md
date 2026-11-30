@@ -24,7 +24,7 @@ python terminal.py            # live data; falls back to clearly-labelled DEMO i
 python terminal.py --demo     # synthetic data, no network (good for a first look)
 python terminal.py --level beginner      # override the saved experience level for one run
 python terminal.py --snapshot # print the weekly memo to stdout and exit
-python -m pytest -q           # 400+ offline tests
+python -m pytest -q           # 500+ offline tests
 ```
 Needs Python ≥ 3.11 and a terminal ≥ 150×40 (true-colour recommended).
 
